@@ -1,0 +1,63 @@
+; Opengl3DS programmable-path example: a grid displaced by a travelling sine wave.
+; Uniforms: projection (with gl3dsFixProjection applied), modelView, params.x = time,
+; params.y = amplitude. Inputs: inpos (x, 0, z), intex (s, t).
+; The PICA has no sin instruction: sin(x) on [-pi, pi) uses a refined parabola.
+
+.fvec projection[4], modelView[4], params
+.constf k0(0.15915494, 0.5, 6.2831853, 3.1415927)
+.constf k1(1.2732395, -0.40528473, 0.225, 1.0)
+.constf k2(2.0, 1.5, 0.5, 0.0)
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+
+.in inpos v0
+.in intex v1
+
+.entry main
+.proc main
+	mov r0, inpos
+	; phase = 2 x + 1.5 z + time, reduced to [-pi, pi)
+	mul r1.xy, k2.xy, r0.xz
+	add r1.x, r1.x, r1.y
+	add r1.x, params.x, r1.x
+	mul r1.x, k0.x, r1.x
+	add r1.x, k0.y, r1.x
+	flr r2.x, r1.x
+	add r1.x, r1.x, -r2.x
+	mul r1.x, k0.z, r1.x
+	add r1.x, -k0.w, r1.x
+	; s = B x + C x |x| ; s += P (s |s| - s)
+	max r2.x, r1.x, -r1.x
+	mul r3.x, r1.x, r2.x
+	mul r3.x, k1.y, r3.x
+	mul r4.x, k1.x, r1.x
+	add r4.x, r4.x, r3.x
+	max r2.x, r4.x, -r4.x
+	mul r3.x, r4.x, r2.x
+	add r3.x, r3.x, -r4.x
+	mul r3.x, k1.z, r3.x
+	add r4.x, r4.x, r3.x
+	; displacement and position
+	mul r0.y, params.y, r4.x
+	mov r0.w, k1.w
+	dp4 r5.x, modelView[0], r0
+	dp4 r5.y, modelView[1], r0
+	dp4 r5.z, modelView[2], r0
+	dp4 r5.w, modelView[3], r0
+	dp4 outpos.x, projection[0], r5
+	dp4 outpos.y, projection[1], r5
+	dp4 outpos.z, projection[2], r5
+	dp4 outpos.w, projection[3], r5
+	; color from the wave height: crest warm, trough cool
+	mul r6.x, k2.z, r4.x
+	add r6.x, k2.z, r6.x
+	mov r7.x, r6.x
+	mov r7.y, k2.z
+	add r7.z, k1.w, -r6.x
+	mov r7.w, k1.w
+	mov outclr, r7
+	mov outtc0, intex
+	end
+.end

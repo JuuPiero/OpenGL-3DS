@@ -1,0 +1,21 @@
+; Point sprites, vertex stage: eye-space position + color for the geometry shader.
+.fvec modelView[4]
+.constf one(1.0, 0.003921569, 0.0, 0.0)  ; y = 1/255: unsigned byte colors arrive as 0..255
+
+.out outpos position
+.out outclr color
+
+.in inpos v0
+.in inclr v1
+
+.entry vmain
+.proc vmain
+	mov r0.xyz, inpos
+	mov r0.w, one.x
+	dp4 outpos.x, modelView[0], r0
+	dp4 outpos.y, modelView[1], r0
+	dp4 outpos.z, modelView[2], r0
+	dp4 outpos.w, modelView[3], r0
+	mul outclr, one.yyyy, inclr
+	end
+.end

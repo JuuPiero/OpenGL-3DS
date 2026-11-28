@@ -177,11 +177,15 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
     if (count < 0 || first < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     if (G.imm.inside) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
     flushImmediate();
-    const bool quads = mode == GL_QUADS;
-    int prim = quads ? (int)pica::PRIM_TRIANGLES : mapPrimitive(mode);
+    if (mode > GL_POLYGON) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    const bool user = G.program && G.program->linked;
+    if (G.program && !G.program->linked) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    // with a geometry shader every GL mode is a plain vertex stream the shader consumes
+    const bool geometry = user && G.program->gs;
+    const bool quads = mode == GL_QUADS && !geometry;
+    int prim = geometry ? (int)pica::PRIM_GEOMETRY : quads ? (int)pica::PRIM_TRIANGLES : mapPrimitive(mode);
     if (prim < 0) {
-        if (mode <= GL_LINE_STRIP) { warnOnce("GL_POINTS / GL_LINES* are not supported by the PICA200 (ignored)"); return; }
-        GL3DS_ERR(GL_INVALID_ENUM);
+        warnOnce("GL_POINTS / GL_LINES* need a geometry shader on the PICA200 (ignored)");
         return;
     }
     const bool elements = itype != 0;
@@ -189,13 +193,14 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
         GL3DS_ERR(GL_INVALID_ENUM);
         return;
     }
-    if (quads) count &= ~3;
-    else if (mode == GL_TRIANGLES) count -= count % 3;
-    if (count < 3) return;
+    if (!geometry) {
+        if (quads) count &= ~3;
+        else if (mode == GL_TRIANGLES) count -= count % 3;
+        if (count < 3) return;
+    } else if (count < 1) {
+        return;
+    }
     if (G.cullFace && G.cullMode == GL_FRONT_AND_BACK) return;
-
-    const bool user = G.program && G.program->linked;
-    if (G.program && !G.program->linked) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
 
     // ---------------------------------------------------------------- attribute sources
     SrcArray src[12];

@@ -75,8 +75,24 @@ void gl3dsStereoFrustumf(GLfloat left, GLfloat right, GLfloat bottom, GLfloat to
 
 void gl3dsDepthMode(int mode);
 
+/* Programmable path: a PICA vertex shader writes PICA clip space, where z runs from -w (near)
+ * to 0 (far) and the default framebuffer is rotated a quarter turn (sideways screens). The
+ * fixed-function path applies this automatically; user shaders get it by building their
+ * projection matrix with these helpers (for the framebuffer bound at call time):
+ *   gl3dsClipFixMatrix(out)  : the fix matrix itself (column-major, like GL)
+ *   gl3dsFixProjection(m)    : m = fix * m (m = a GL projection matrix, column-major) */
+void gl3dsClipFixMatrix(GLfloat out[16]);
+void gl3dsFixProjection(GLfloat m[16]);
+
 /* Picks the entry point (DVLE index) of a shader given with glShaderBinary. */
 void gl3dsShaderEntry(GLuint shader, GLint index);
+
+/* Geometry shaders: number of vertex shader output registers a geometry shader invocation
+ * receives (picasso "point" mode inputs v0..v(stride-1)). 0 (default) = the vertex shader's
+ * output count, i.e. one vertex per invocation (point sprites from GL_POINTS). Use
+ * 3 * outputs for triangles. Applied by the next glLinkProgram. With a geometry shader, every
+ * GL primitive mode (GL_POINTS and GL_LINES* included) is drawn as GPU_GEOMETRY_PRIM. */
+void gl3dsProgramGeometryStride(GLuint program, GLint stride);
 
 typedef struct gl3dsStats {
     unsigned frame;            /* frames swapped so far */

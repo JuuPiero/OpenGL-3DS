@@ -153,3 +153,19 @@ void gl3dsStereoFrustumf(GLfloat l, GLfloat r, GLfloat b, GLfloat t, GLfloat n, 
 }
 
 }  // extern "C"
+
+extern "C" {
+
+void gl3dsClipFixMatrix(GLfloat out[16]) {
+    Mat4 fix = picaClipFix(G.drawFbo == nullptr);
+    memcpy(out, fix.m, 64);
+}
+
+void gl3dsFixProjection(GLfloat m[16]) {
+    Mat4 p;
+    memcpy(p.m, m, 64);
+    mat4Mul(p, picaClipFix(G.drawFbo == nullptr), p);
+    memcpy(m, p.m, 64);
+}
+
+}  // extern "C"

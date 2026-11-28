@@ -390,7 +390,7 @@ void glLinkProgram(GLuint program) {
     if (shaderProgramSetVsh(&p->prog, vs) < 0) { p->log = "invalid vertex shader"; return; }
     if (p->gs) {
         DVLE_s* gs = &p->gs->dvlb->DVLE[p->gs->entry];
-        if (gs->type != GEOMETRY_SHDR || shaderProgramSetGsh(&p->prog, gs, 0) < 0) {
+        if (gs->type != GEOMETRY_SHDR || shaderProgramSetGsh(&p->prog, gs, (u8)p->gsStride) < 0) {
             p->log = "invalid geometry shader";
             return;
         }
@@ -555,3 +555,10 @@ void glGetVertexAttribiv(GLuint index, GLenum pname, GLint* params) {
 }
 
 }  // extern "C"
+
+extern "C" void gl3dsProgramGeometryStride(GLuint program, GLint stride) {
+    ProgramObj* p = programOf(program);
+    if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (stride < 0 || stride > 16) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    p->gsStride = stride;  // applied by the next glLinkProgram
+}
