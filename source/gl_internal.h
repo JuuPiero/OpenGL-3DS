@@ -250,7 +250,8 @@ struct Context {
     // render targets
     C3D_RenderTarget* screens[3] = {nullptr, nullptr, nullptr};  // top left, top right, bottom
     int screen = GL3DS_SCREEN_TOP, eye = GL3DS_EYE_LEFT;
-    int ssaa = 1;
+    int ssaa = 1;                        // 2 with GL3DS_INIT_ANTIALIAS (top screen)
+    int fbScale = 1;                     // supersampling factor of the current target
     bool stereo = false;
     FramebufferObj* drawFbo = nullptr;   // null = default (screen)
     C3D_FrameBuf* curFb = nullptr;       // framebuffer drawn on (valid in a frame)

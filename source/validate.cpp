@@ -12,7 +12,7 @@ static FbGeom currentGeom() {
     g.rotated = G.curRotated;
     g.fbW = G.fbW;
     g.fbH = G.fbH;
-    g.scale = G.curRotated ? G.ssaa : 1;
+    g.scale = G.fbScale;
     return g;
 }
 

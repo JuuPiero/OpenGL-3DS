@@ -82,6 +82,13 @@ static void clearWithQuad(bool color, bool depth, bool stencil) {
     static const float quad[16] = {-1, -1, -0.5f, 1, 1, -1, -0.5f, 1, 1, 1, -0.5f, 1, -1, 1, -0.5f, 1};
     memcpy(v, quad, sizeof(quad));
     ensureFrame();
+    // an empty scissor box clears nothing: check it before any state is touched
+    GpuRect sc = {0, 0, G.fbW, G.fbH};
+    if (G.scissorTest) {
+        FbGeom g = {G.curRotated, G.fbW, G.fbH, G.fbScale};
+        sc = mapWindowRect(g, G.scissor[0], G.scissor[1], G.scissor[2], G.scissor[3]);
+        if (!clampRect(&sc, G.fbW, G.fbH)) return;
+    }
     // the quad is given in PICA clip space through the unlit program with identity matrices
     if (G.boundFF != FF_UNLIT) {
         C3D_BindProgram(&G.ff[FF_UNLIT].prog);
@@ -97,13 +104,10 @@ static void clearWithQuad(bool color, bool depth, bool stencil) {
         m[r].w = r == 3 ? 1.0f : 0.0f;
     }
     C3D_FVUnifSet(GPU_VERTEX_SHADER, p.uScale, 1.0f, 0.0f, 0.0f, 0.0f);
+    G.lastColorScale = 1.0f;
     C3D_SetViewport(0, 0, (u32)G.fbW, (u32)G.fbH);
-    if (G.scissorTest) {
-        FbGeom g = {G.curRotated, G.fbW, G.fbH, G.curRotated ? G.ssaa : 1};
-        GpuRect s = mapWindowRect(g, G.scissor[0], G.scissor[1], G.scissor[2], G.scissor[3]);
-        if (!clampRect(&s, G.fbW, G.fbH)) { markDirty(D_ALL & ~D_FRAMEBUFFER); return; }
-        C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)s.x, (u32)s.y, (u32)(s.x + s.w), (u32)(s.y + s.h));
-    }
+    if (G.scissorTest)
+        C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc.x, (u32)sc.y, (u32)(sc.x + sc.w), (u32)(sc.y + sc.h));
     u32 mask = 0;
     if (color) {
         if (G.colorMask[0]) mask |= GPU_WRITE_RED;

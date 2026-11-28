@@ -131,13 +131,13 @@ static void generateMipmaps(TextureObj* t) {
     uint8_t* a = (uint8_t*)malloc((size_t)w * h * 4);
     uint8_t* b = (uint8_t*)malloc((size_t)(w / 2) * (h / 2) * 4);
     if (!a || !b) { free(a); free(b); GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
-    decodeTiledToRGBA8(t->tex.data, w, h, t->fmt, a);
+    decodeTiledToRGBA8(t->tex.data, w, h, t->fmt, a);  // GL row order
     for (int l = 1; l <= t->levels; l++) {
         downsampleRGBA8(a, w, h, b);
         w /= 2;
         h /= 2;
         PixelSource src = {b, w, h, GL_RGBA, GL_UNSIGNED_BYTE, w * 4};
-        uploadTiled(C3D_Tex2DGetImagePtr(&t->tex, l, nullptr), w, t->fmt, 0, 0, src);
+        uploadTiled(C3D_Tex2DGetImagePtr(&t->tex, l, nullptr), w, h, t->fmt, 0, 0, src);
         t->definedLevels |= 1u << l;
         uint8_t* tmp = a; a = b; b = tmp;
     }
@@ -273,7 +273,7 @@ void glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei widt
                 if (!staging) { GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
                 PixelSource src = {(const uint8_t*)pixels, width, height, format, type,
                                    unpackRowBytes(width, format, type, G.unpackAlignment)};
-                uploadTiled(staging, sw, fi.fmt, 0, 0, src, t->repX, t->repY);
+                uploadTiled(staging, sw, sh, fi.fmt, 0, 0, src, t->repX, t->repY);
                 GSPGPU_FlushDataCache(staging, bytes);
                 ensureFrame();
                 C3D_FrameSplit(0);
@@ -283,7 +283,7 @@ void glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei widt
             } else {
                 PixelSource src = {(const uint8_t*)pixels, width, height, format, type,
                                    unpackRowBytes(width, format, type, G.unpackAlignment)};
-                uploadTiled(t->tex.data, sw, fi.fmt, 0, 0, src, t->repX, t->repY);
+                uploadTiled(t->tex.data, sw, sh, fi.fmt, 0, 0, src, t->repX, t->repY);
             }
         }
         if (t->generateMipmap && !t->vram) generateMipmaps(t);
@@ -311,7 +311,7 @@ void glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei widt
     if (pixels) {
         PixelSource src = {(const uint8_t*)pixels, width, height, format, type,
                            unpackRowBytes(width, format, type, G.unpackAlignment)};
-        uploadTiled(C3D_Tex2DGetImagePtr(&t->tex, level, nullptr), lw, t->fmt, 0, 0, src);
+        uploadTiled(C3D_Tex2DGetImagePtr(&t->tex, level, nullptr), lw, lh, t->fmt, 0, 0, src);
     }
     if (textureBound(t)) markDirty(D_TEXTURES);
 }
@@ -339,7 +339,8 @@ void glTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, G
     PixelSource src = {(const uint8_t*)pixels, width, height, format, type,
                        unpackRowBytes(width, format, type, G.unpackAlignment)};
     int rx = level == 0 ? t->repX : 1, ry = level == 0 ? t->repY : 1;
-    uploadTiled(C3D_Tex2DGetImagePtr(&t->tex, level, nullptr), sl, t->fmt, xoffset * rx, yoffset * ry, src, rx, ry);
+    uploadTiled(C3D_Tex2DGetImagePtr(&t->tex, level, nullptr), sl, t->tex.height >> level, t->fmt, xoffset * rx, yoffset * ry,
+                src, rx, ry);
     if (level == 0 && t->generateMipmap) generateMipmaps(t);
 }
 

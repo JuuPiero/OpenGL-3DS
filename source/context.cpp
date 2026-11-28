@@ -100,6 +100,7 @@ void applyFramebuffer() {
         G.fbH = fb->height;
         G.winW = fb->width;
         G.winH = fb->height;
+        G.fbScale = 1;
     } else {
         C3D_RenderTarget* t = screenTarget();
         if (!t) t = G.screens[0];
@@ -108,8 +109,10 @@ void applyFramebuffer() {
         G.curRotated = true;
         G.fbW = t->frameBuf.width;
         G.fbH = t->frameBuf.height;
-        G.winW = G.fbH / G.ssaa;
-        G.winH = G.fbW / G.ssaa;
+        // supersampling applies to the top screen targets only
+        G.fbScale = (t == G.screens[2]) ? 1 : G.ssaa;
+        G.winW = G.fbH / G.fbScale;
+        G.winH = G.fbW / G.fbScale;
     }
     // viewport / clip fix depend on the target; textures may have been rendered to
     G.dirty = (G.dirty & ~D_FRAMEBUFFER) | D_VIEWPORT | D_MATRICES | D_TEXTURES | D_DEPTHMAP;

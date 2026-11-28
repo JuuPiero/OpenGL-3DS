@@ -102,7 +102,8 @@ static Path pickPath(TexFmt fmt, GLenum format, GLenum type) {
     return Path::Generic;
 }
 
-void uploadTiled(void* dstv, int dstWidth, TexFmt fmt, int x0, int y0, const PixelSource& src, int repX, int repY) {
+void uploadTiled(void* dstv, int dstWidth, int dstHeight, TexFmt fmt, int x0, int y0, const PixelSource& src, int repX,
+                 int repY) {
     uint8_t* dst = (uint8_t*)dstv;
     const int bpp = picaTexBpp(fmt);
     const int srcPix = clientPixelSize(src.format, src.type);
@@ -112,7 +113,8 @@ void uploadTiled(void* dstv, int dstWidth, TexFmt fmt, int x0, int y0, const Pix
     for (int sy = 0; sy < src.height; sy++) {
         const uint8_t* row = src.data + (size_t)sy * src.rowBytes;
         for (int ry = 0; ry < repY; ry++) {
-            const uint32_t y = (uint32_t)(y0 + sy * repY + ry);
+            // GL row -> stored row (the PICA samples v = 0 from the last stored row)
+            const uint32_t y = (uint32_t)(dstHeight - 1 - (y0 + sy * repY + ry));
             const uint32_t tileRow = (y >> 3) * (uint32_t)(dstWidth >> 3);
             const uint32_t my = mortonIndex(0, y & 7);
             for (int sx = 0; sx < src.width; sx++) {
@@ -153,7 +155,7 @@ void decodeTiledToRGBA8(const void* srcv, int width, int height, TexFmt fmt, uin
     const int bpp = picaTexBpp(fmt);
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
-            uint32_t idx = tiledIndex((uint32_t)x, (uint32_t)y, (uint32_t)width);
+            uint32_t idx = tiledIndex((uint32_t)x, (uint32_t)(height - 1 - y), (uint32_t)width);
             uint8_t* c = out + ((size_t)y * width + x) * 4;
             if (bpp == 4) {
                 uint8_t b = src[idx >> 1];
@@ -180,16 +182,62 @@ void downsampleRGBA8(const uint8_t* src, int width, int height, uint8_t* dst) {
     }
 }
 
+static inline int sext3(uint32_t v) { return (v & 4) ? (int)v - 8 : (int)v; }
+static inline uint32_t to4from5(int c5) {
+    int c8 = (c5 << 3) | (c5 >> 2);
+    return (uint32_t)((c8 + 8) / 17);
+}
+
+uint64_t etc1FlipBlock(uint64_t v) {
+    uint32_t hi = (uint32_t)(v >> 32), lo = (uint32_t)v;
+    // pixel index bits: pixel (x, y) at bit x * 4 + y of each 16-bit plane
+    uint32_t msb = lo >> 16, lsb = lo & 0xFFFF, nm = 0, nl = 0;
+    for (int x = 0; x < 4; x++)
+        for (int y = 0; y < 4; y++) {
+            int from = x * 4 + y, to = x * 4 + 3 - y;
+            nm |= ((msb >> from) & 1u) << to;
+            nl |= ((lsb >> from) & 1u) << to;
+        }
+    lo = (nm << 16) | nl;
+    if (hi & 1) {
+        // flip bit set: the sub-blocks are the top and bottom halves, which trade places
+        uint32_t t1 = (hi >> 5) & 7, t2 = (hi >> 2) & 7;
+        uint32_t tables = (t2 << 5) | (t1 << 2);
+        if (!(hi & 2)) {  // individual mode: swap the two 4-bit colors
+            uint32_t r1 = hi >> 28 & 15, r2 = hi >> 24 & 15, g1 = hi >> 20 & 15, g2 = hi >> 16 & 15;
+            uint32_t b1 = hi >> 12 & 15, b2 = hi >> 8 & 15;
+            hi = (r2 << 28) | (r1 << 24) | (g2 << 20) | (g1 << 16) | (b2 << 12) | (b1 << 8) | tables | (hi & 3);
+        } else {  // differential mode: base' = base + delta, delta' = -delta
+            int r = (int)(hi >> 27 & 31), g = (int)(hi >> 19 & 31), b = (int)(hi >> 11 & 31);
+            int dr = sext3(hi >> 24 & 7), dg = sext3(hi >> 16 & 7), db = sext3(hi >> 8 & 7);
+            int r2 = r + dr, g2 = g + dg, b2 = b + db;
+            if (dr > -4 && dg > -4 && db > -4) {
+                hi = ((uint32_t)r2 << 27) | ((uint32_t)(-dr & 7) << 24) | ((uint32_t)g2 << 19) | ((uint32_t)(-dg & 7) << 16) |
+                     ((uint32_t)b2 << 11) | ((uint32_t)(-db & 7) << 8) | tables | (hi & 3);
+            } else {
+                // -(-4) does not fit in 3 bits: fall back to individual mode (4-bit colors)
+                hi = (to4from5(r2) << 28) | (to4from5(r) << 24) | (to4from5(g2) << 20) | (to4from5(g) << 16) |
+                     (to4from5(b2) << 12) | (to4from5(b) << 8) | tables | 1u;
+            }
+        }
+    }
+    return ((uint64_t)hi << 32) | lo;
+}
+
 void etc1ToPica(const uint8_t* src, int width, int height, uint8_t* dst) {
-    const int bw = width / 4;
+    const int bw = width / 4, bh = height / 4;
     uint8_t* o = dst;
     for (int ty = 0; ty < height / 8; ty++) {
         for (int tx = 0; tx < width / 8; tx++) {
             static const int order[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
             for (int k = 0; k < 4; k++) {
-                int bx = tx * 2 + order[k][0], by = ty * 2 + order[k][1];
-                const uint8_t* b = src + ((size_t)by * bw + bx) * 8;
-                for (int i = 0; i < 8; i++) o[i] = b[7 - i];  // big-endian block -> little-endian
+                // stored block row sby holds GL block row bh - 1 - sby, flipped
+                int bx = tx * 2 + order[k][0], sby = ty * 2 + order[k][1];
+                const uint8_t* b = src + ((size_t)(bh - 1 - sby) * bw + bx) * 8;
+                uint64_t v = 0;
+                for (int i = 0; i < 8; i++) v = (v << 8) | b[i];
+                v = etc1FlipBlock(v);
+                for (int i = 0; i < 8; i++) o[i] = (uint8_t)(v >> (8 * i));  // little-endian
                 o += 8;
             }
         }
