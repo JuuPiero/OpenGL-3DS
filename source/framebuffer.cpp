@@ -1,0 +1,387 @@
+// Framebuffer objects (render to texture) and glClear.
+//
+// An FBO is a citro3d C3D_FrameBuf over the color texture's level (moved to VRAM when attached)
+// and an optional depth renderbuffer (VRAM). glClear uses the GX memory fill when it covers the
+// whole buffer with full masks (after splitting the command list so it runs in order), else a
+// full-screen quad that honours the scissor box and the write masks.
+#include "gl_internal.h"
+#include "core/viewport.h"
+
+namespace gl3ds {
+
+void invalidateTevCache();
+bool g_fbIncomplete = false;
+
+static bool renderableColor(pica::TexFmt f) { return f <= pica::TF_RGBA4; }
+
+static GLenum fboStatus(FramebufferObj* f) {
+    if (!f->color && !f->depth) return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
+    if (!f->color) return GL_FRAMEBUFFER_UNSUPPORTED;  // depth-only rendering is not supported
+    TextureObj* t = f->color;
+    if (!t->tex.data || !(t->definedLevels & (1u << f->colorLevel))) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+    if (!renderableColor(t->fmt) || f->colorLevel > t->levels) return GL_FRAMEBUFFER_UNSUPPORTED;
+    if (f->depth) {
+        if (!f->depth->buf) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+        if (f->depth->width != (t->tex.width >> f->colorLevel) || f->depth->height != (t->tex.height >> f->colorLevel))
+            return GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS;
+    }
+    return GL_FRAMEBUFFER_COMPLETE;
+}
+
+// Rebuilds the C3D framebuffer of an FBO (storage may have moved since the last bind).
+static bool fboUpdate(FramebufferObj* f) {
+    f->fbValid = false;
+    if (fboStatus(f) != GL_FRAMEBUFFER_COMPLETE) return false;
+    TextureObj* t = f->color;
+    if (!t->vram) {
+        if (!textureMakeVram(t)) return false;
+        t->definedLevels |= 1;
+    }
+    memset(&f->fb, 0, sizeof(f->fb));
+    C3D_FrameBufTex(&f->fb, &t->tex, GPU_TEXFACE_2D, f->colorLevel);
+    if (f->depth) C3D_FrameBufDepth(&f->fb, f->depth->buf, f->depth->depthFmt);
+    else C3D_FrameBufDepth(&f->fb, nullptr, GPU_RB_DEPTH24);
+    f->fbValid = true;
+    return true;
+}
+
+bool framebufferBind(FramebufferObj* f) {
+    if (!f) return true;
+    return fboUpdate(f);
+}
+
+static FramebufferObj* fboOf(GLuint name) { return G.framebuffers.get(name); }
+
+// GX memory fill values in the framebuffer's formats.
+static u32 colorFillValue(GPU_COLORBUF fmt) {
+    const float* c = G.clearColor;
+    uint32_t r = clampUnorm8(c[0]), g = clampUnorm8(c[1]), b = clampUnorm8(c[2]), a = clampUnorm8(c[3]);
+    switch (fmt) {
+        case GPU_RB_RGBA8: return (r << 24) | (g << 16) | (b << 8) | a;
+        case GPU_RB_RGB8: return (r << 16) | (g << 8) | b;
+        case GPU_RB_RGB565: return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+        case GPU_RB_RGBA5551: return ((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7);
+        case GPU_RB_RGBA4: return ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4);
+        default: return 0;
+    }
+}
+
+static u32 depthFillValue(GPU_DEPTHBUF fmt) {
+    float d = 1.0f - G.clearDepth;  // the PICA depth is reversed (1 = near)
+    switch (fmt) {
+        case GPU_RB_DEPTH16: return (u32)(d * 65535.0f + 0.5f);
+        case GPU_RB_DEPTH24: return (u32)(d * 16777215.0f + 0.5f);
+        default: return ((u32)(G.clearStencil & 0xFF) << 24) | (u32)(d * 16777215.0f + 0.5f);
+    }
+}
+
+static void clearWithQuad(bool color, bool depth, bool stencil) {
+    // vertices first: a ring allocation may flush the GPU
+    float* v = (float*)ringAlloc(4 * 16);
+    if (!v) return;
+    static const float quad[16] = {-1, -1, -0.5f, 1, 1, -1, -0.5f, 1, 1, 1, -0.5f, 1, -1, 1, -0.5f, 1};
+    memcpy(v, quad, sizeof(quad));
+    ensureFrame();
+    // the quad is given in PICA clip space through the unlit program with identity matrices
+    if (G.boundFF != FF_UNLIT) {
+        C3D_BindProgram(&G.ff[FF_UNLIT].prog);
+        G.boundFF = FF_UNLIT;
+        G.boundUser = nullptr;
+    }
+    const FFProgram& p = G.ff[FF_UNLIT];
+    C3D_FVec* m = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uMvp, 4);
+    for (int r = 0; r < 4; r++) {
+        m[r].x = r == 0 ? 1.0f : 0.0f;
+        m[r].y = r == 1 ? 1.0f : 0.0f;
+        m[r].z = r == 2 ? 1.0f : 0.0f;
+        m[r].w = r == 3 ? 1.0f : 0.0f;
+    }
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, p.uScale, 1.0f, 0.0f, 0.0f, 0.0f);
+    C3D_SetViewport(0, 0, (u32)G.fbW, (u32)G.fbH);
+    if (G.scissorTest) {
+        FbGeom g = {G.curRotated, G.fbW, G.fbH, G.curRotated ? G.ssaa : 1};
+        GpuRect s = mapWindowRect(g, G.scissor[0], G.scissor[1], G.scissor[2], G.scissor[3]);
+        if (!clampRect(&s, G.fbW, G.fbH)) { markDirty(D_ALL & ~D_FRAMEBUFFER); return; }
+        C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)s.x, (u32)s.y, (u32)(s.x + s.w), (u32)(s.y + s.h));
+    }
+    u32 mask = 0;
+    if (color) {
+        if (G.colorMask[0]) mask |= GPU_WRITE_RED;
+        if (G.colorMask[1]) mask |= GPU_WRITE_GREEN;
+        if (G.colorMask[2]) mask |= GPU_WRITE_BLUE;
+        if (G.colorMask[3]) mask |= GPU_WRITE_ALPHA;
+    }
+    if (depth && G.depthMask) mask |= GPU_WRITE_DEPTH;
+    C3D_DepthTest(true, GPU_ALWAYS, (GPU_WRITEMASK)mask);
+    C3D_DepthMap(true, 0.0f, 1.0f - G.clearDepth);  // every fragment gets the clear depth
+    if (stencil) {
+        C3D_StencilTest(true, GPU_ALWAYS, G.clearStencil & 0xFF, 0xFF, (int)G.stencilWriteMask);
+        C3D_StencilOp(GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE);
+    } else {
+        C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0);
+    }
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
+    C3D_LightEnvBind(nullptr);
+    for (int i = 0; i < 6; i++) {
+        C3D_TexEnv* env = C3D_GetTexEnv(i);
+        C3D_TexEnvInit(env);
+        if (i == 0) {
+            C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+            C3D_TexEnvColor(env, packABGR8(G.clearColor));
+        }
+    }
+    invalidateTevCache();
+    C3D_AttrInfo ai;
+    AttrInfo_Init(&ai);
+    AttrInfo_AddLoader(&ai, 0, GPU_FLOAT, 4);
+    for (int r = 1; r < 6; r++) AttrInfo_AddFixed(&ai, r);
+    C3D_SetAttrInfo(&ai);
+    G.lastAttr = ai;
+    memset(G.lastFixedSig, 0xFF, sizeof(G.lastFixedSig));
+    C3D_BufInfo bi;
+    BufInfo_Init(&bi);
+    BufInfo_Add(&bi, v, 16, 1, 0x0);
+    C3D_SetBufInfo(&bi);
+    C3D_DrawArrays(GPU_TRIANGLE_FAN, 0, 4);
+    G.lastColorScale = 1.0f;
+    // everything touched above comes back from the GL state on the next draw
+    G.dirty |= D_VIEWPORT | D_DEPTHTEST | D_DEPTHMAP | D_BLEND | D_ALPHATEST | D_STENCIL | D_CULL | D_PROGRAM |
+               D_MATRICES | D_TEXENV | D_TEXTURES | D_LIGHTING | D_FOG | D_UNIFORMS;
+}
+
+void clearInternal(GLbitfield mask) {
+    if (!G.initialized) return;
+    flushImmediate();
+    ensureFrame();
+    if (g_fbIncomplete) { GL3DS_ERR(GL_INVALID_FRAMEBUFFER_OPERATION); return; }
+    C3D_FrameBuf* fb = G.curFb;
+    bool color = (mask & GL_COLOR_BUFFER_BIT) != 0 && fb->colorBuf;
+    bool depth = (mask & GL_DEPTH_BUFFER_BIT) != 0 && fb->depthBuf;
+    bool stencil = (mask & GL_STENCIL_BUFFER_BIT) != 0 && fb->depthBuf && fb->depthFmt == GPU_RB_DEPTH24_STENCIL8;
+    if (!color && !depth && !stencil) return;
+    if (color && !G.colorMask[0] && !G.colorMask[1] && !G.colorMask[2] && !G.colorMask[3]) color = false;
+    if (depth && !G.depthMask) depth = false;
+    if (stencil && (G.stencilWriteMask & 0xFF) == 0) stencil = false;
+    if (!color && !depth && !stencil) return;
+    bool full = true;
+    if (G.scissorTest) {
+        full = G.scissor[0] <= 0 && G.scissor[1] <= 0 && G.scissor[0] + G.scissor[2] >= G.winW &&
+               G.scissor[1] + G.scissor[3] >= G.winH;
+    }
+    bool colorAll = !color || (G.colorMask[0] && G.colorMask[1] && G.colorMask[2] && G.colorMask[3]);
+    bool d24s8 = fb->depthFmt == GPU_RB_DEPTH24_STENCIL8;
+    // a fill writes depth and stencil together
+    bool dsOk = (!depth && !stencil) || (depth && stencil && (G.stencilWriteMask & 0xFF) == 0xFF) ||
+                (depth && !stencil && (!d24s8 || !G.everStencil));
+    if (full && colorAll && dsOk) {
+        checkCommandSpace(64);
+        C3D_FrameSplit(0);  // queue the draws recorded so far before the fill
+        C3D_ClearBits bits = (C3D_ClearBits)((color ? C3D_CLEAR_COLOR : 0) | (depth ? C3D_CLEAR_DEPTH : 0));
+        C3D_FrameBufClear(fb, bits, colorFillValue(fb->colorFmt), depthFillValue(fb->depthFmt));
+        G.queueEntries += 2;
+        // the framebuffer is bound again (cache invalidated) before the next draw
+        C3D_SetFrameBuf(fb);
+        return;
+    }
+    checkCommandSpace(512);
+    clearWithQuad(color, depth, stencil);
+}
+
+static RenderbufferObj* rbOf(GLuint name) { return G.renderbuffers.get(name); }
+
+}  // namespace gl3ds
+
+using namespace gl3ds;
+
+extern "C" {
+
+void glClear(GLbitfield mask) {
+    if (mask & ~(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (G.imm.inside) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    clearInternal(mask);
+}
+
+void glGenFramebuffers(GLsizei n, GLuint* out) {
+    if (n < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    GLuint name = 1;
+    for (GLsizei i = 0; i < n; i++) {
+        name = G.framebuffers.freeName(name);
+        FramebufferObj* f = allocObj<FramebufferObj>();
+        f->name = name;
+        if (!G.framebuffers.set(name, f)) { freeObj(f); GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+        out[i] = name;
+    }
+}
+
+void glDeleteFramebuffers(GLsizei n, const GLuint* names) {
+    if (n < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    for (GLsizei i = 0; i < n; i++) {
+        FramebufferObj* f = fboOf(names[i]);
+        if (!f) continue;
+        if (G.drawFbo == f) {
+            G.drawFbo = nullptr;
+            markDirty(D_FRAMEBUFFER);
+        }
+        if (f->color) f->color->fboRefs--;
+        G.framebuffers.set(names[i], nullptr);
+        freeObj(f);
+    }
+}
+
+void glBindFramebuffer(GLenum target, GLuint name) {
+    flushPending();
+    if (target != GL_FRAMEBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    FramebufferObj* f = nullptr;
+    if (name) {
+        f = fboOf(name);
+        if (!f) {
+            f = allocObj<FramebufferObj>();
+            f->name = name;
+            if (!G.framebuffers.set(name, f)) { freeObj(f); GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+        }
+    }
+    if (G.drawFbo == f) return;
+    G.drawFbo = f;
+    markDirty(D_FRAMEBUFFER);
+}
+
+GLboolean glIsFramebuffer(GLuint name) { return fboOf(name) != nullptr; }
+
+GLenum glCheckFramebufferStatus(GLenum target) {
+    if (target != GL_FRAMEBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return 0; }
+    if (!G.drawFbo) return GL_FRAMEBUFFER_COMPLETE;
+    return fboStatus(G.drawFbo);
+}
+
+void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level) {
+    if (target != GL_FRAMEBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    FramebufferObj* f = G.drawFbo;
+    if (!f) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    if (attachment != GL_COLOR_ATTACHMENT0) { GL3DS_ERR(attachment == GL_DEPTH_ATTACHMENT ? GL_INVALID_OPERATION : GL_INVALID_ENUM); return; }
+    TextureObj* t = nullptr;
+    if (texture) {
+        if (textarget != GL_TEXTURE_2D) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+        t = G.textures.get(texture);
+        if (!t) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+        if (level < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    }
+    flushImmediate();
+    if (f->color) f->color->fboRefs--;
+    f->color = t;
+    f->colorLevel = level;
+    if (t) t->fboRefs++;
+    f->fbValid = false;
+    if (t && t->tex.data) fboUpdate(f);  // moves the storage to VRAM now
+    markDirty(D_FRAMEBUFFER);
+}
+
+void glFramebufferRenderbuffer(GLenum target, GLenum attachment, GLenum rbtarget, GLuint renderbuffer) {
+    if (target != GL_FRAMEBUFFER || (renderbuffer && rbtarget != GL_RENDERBUFFER)) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    FramebufferObj* f = G.drawFbo;
+    if (!f) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    if (attachment != GL_DEPTH_ATTACHMENT && attachment != GL_STENCIL_ATTACHMENT && attachment != GL_DEPTH_STENCIL_ATTACHMENT) {
+        GL3DS_ERR(attachment == GL_COLOR_ATTACHMENT0 ? GL_INVALID_OPERATION : GL_INVALID_ENUM);
+        return;
+    }
+    RenderbufferObj* rb = renderbuffer ? rbOf(renderbuffer) : nullptr;
+    if (renderbuffer && !rb) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    flushImmediate();
+    f->depth = rb;
+    f->fbValid = false;
+    markDirty(D_FRAMEBUFFER);
+}
+
+void glGenRenderbuffers(GLsizei n, GLuint* out) {
+    if (n < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    GLuint name = 1;
+    for (GLsizei i = 0; i < n; i++) {
+        name = G.renderbuffers.freeName(name);
+        RenderbufferObj* r = allocObj<RenderbufferObj>();
+        r->name = name;
+        if (!G.renderbuffers.set(name, r)) { freeObj(r); GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+        out[i] = name;
+    }
+}
+
+void glDeleteRenderbuffers(GLsizei n, const GLuint* names) {
+    if (n < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    flushImmediate();
+    for (GLsizei i = 0; i < n; i++) {
+        RenderbufferObj* r = rbOf(names[i]);
+        if (!r) continue;
+        for (uint32_t k = 0; k < G.framebuffers.cap; k++) {
+            FramebufferObj* f = G.framebuffers.items[k];
+            if (f && f->depth == r) {
+                f->depth = nullptr;
+                f->fbValid = false;
+                if (G.drawFbo == f) markDirty(D_FRAMEBUFFER);
+            }
+        }
+        if (G.boundRenderbuffer == r) G.boundRenderbuffer = nullptr;
+        if (r->buf) deferFree(r->buf, true);
+        G.renderbuffers.set(names[i], nullptr);
+        freeObj(r);
+    }
+}
+
+void glBindRenderbuffer(GLenum target, GLuint name) {
+    if (target != GL_RENDERBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    RenderbufferObj* r = nullptr;
+    if (name) {
+        r = rbOf(name);
+        if (!r) {
+            r = allocObj<RenderbufferObj>();
+            r->name = name;
+            if (!G.renderbuffers.set(name, r)) { freeObj(r); GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+        }
+    }
+    G.boundRenderbuffer = r;
+}
+
+GLboolean glIsRenderbuffer(GLuint name) { return rbOf(name) != nullptr; }
+
+void glRenderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height) {
+    if (target != GL_RENDERBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    RenderbufferObj* r = G.boundRenderbuffer;
+    if (!r) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    GPU_DEPTHBUF fmt;
+    switch (internalformat) {
+        case GL_DEPTH_COMPONENT16: fmt = GPU_RB_DEPTH16; break;
+        case GL_DEPTH_COMPONENT24: case GL_DEPTH_COMPONENT: fmt = GPU_RB_DEPTH24; break;
+        case GL_DEPTH24_STENCIL8: case GL_DEPTH_STENCIL: case GL_STENCIL_INDEX8: fmt = GPU_RB_DEPTH24_STENCIL8; break;
+        default: GL3DS_ERR(GL_INVALID_ENUM); return;
+    }
+    if (width < 1 || height < 1 || width > 1024 || height > 1024) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    flushImmediate();
+    if (r->buf) deferFree(r->buf, true);
+    r->buf = vramAlloc(C3D_CalcDepthBufSize((u32)width, (u32)height, fmt));
+    if (!r->buf) { GL3DS_ERR(GL_OUT_OF_MEMORY); r->width = r->height = 0; return; }
+    r->width = width;
+    r->height = height;
+    r->format = internalformat;
+    r->depthFmt = fmt;
+    for (uint32_t k = 0; k < G.framebuffers.cap; k++) {
+        FramebufferObj* f = G.framebuffers.items[k];
+        if (f && f->depth == r) {
+            f->fbValid = false;
+            if (G.drawFbo == f) markDirty(D_FRAMEBUFFER);
+        }
+    }
+}
+
+void glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint* params) {
+    if (target != GL_RENDERBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    RenderbufferObj* r = G.boundRenderbuffer;
+    if (!r) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    switch (pname) {
+        case GL_RENDERBUFFER_WIDTH: *params = r->width; break;
+        case GL_RENDERBUFFER_HEIGHT: *params = r->height; break;
+        case GL_RENDERBUFFER_INTERNAL_FORMAT: *params = (GLint)r->format; break;
+        default: GL3DS_ERR(GL_INVALID_ENUM);
+    }
+}
+
+}  // extern "C"

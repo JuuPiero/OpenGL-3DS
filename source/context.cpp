@@ -85,7 +85,11 @@ static C3D_RenderTarget* screenTarget() {
     return G.screens[0];
 }
 
+extern bool g_fbIncomplete;
+
 void applyFramebuffer() {
+    g_fbIncomplete = false;
+    if (G.drawFbo && !framebufferBind(G.drawFbo)) g_fbIncomplete = true;  // draws are skipped
     if (G.drawFbo && G.drawFbo->fbValid) {
         C3D_FrameBuf* fb = &G.drawFbo->fb;
         C3D_SetFrameBuf(fb);
@@ -305,6 +309,7 @@ void gl3dsSwapBuffers(void) {
 }
 
 void gl3dsSelectScreen(int screen) {
+    flushPending();
     if (screen != GL3DS_SCREEN_TOP && screen != GL3DS_SCREEN_BOTTOM) {
         GL3DS_ERR(GL_INVALID_ENUM);
         return;
@@ -319,6 +324,7 @@ void gl3dsSelectScreen(int screen) {
 }
 
 void gl3dsSelectEye(int eye) {
+    flushPending();
     if (eye != GL3DS_EYE_LEFT && eye != GL3DS_EYE_RIGHT) {
         GL3DS_ERR(GL_INVALID_ENUM);
         return;
@@ -338,6 +344,7 @@ int gl3dsGetScreenSize(int screen, int* width, int* height) {
 float gl3dsGet3DSlider(void) { return G.stereo ? osGet3DSliderState() : 0.0f; }
 
 void gl3dsDepthMode(int mode) {
+    flushPending();
     if (mode < GL3DS_DEPTH_AUTO || mode > GL3DS_DEPTH_W) {
         GL3DS_ERR(GL_INVALID_ENUM);
         return;
@@ -403,6 +410,7 @@ void glPixelStorei(GLenum pname, GLint param) {
 // glEnable / glDisable
 
 static void setCap(GLenum cap, bool on) {
+    flushPending();
     switch (cap) {
         case GL_DEPTH_TEST: if (G.depthTest != on) { G.depthTest = on; markDirty(D_DEPTHTEST); } return;
         case GL_BLEND: if (G.blend != on) { G.blend = on; markDirty(D_BLEND); } return;

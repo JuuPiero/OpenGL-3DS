@@ -15,6 +15,8 @@
 #include <gl3ds.h>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
+#include <new>
 #include "core/mat4.h"
 #include "core/tev.h"
 #include "core/glmap.h"
@@ -231,6 +233,7 @@ struct Context {
     bool initialized = false;
     bool inFrame = false;
     uint32_t flags = 0;
+    uint32_t cmdBufBytes = 0;
     GLenum error = GL_NO_ERROR;
     uint32_t dirty = D_ALL;
 
@@ -436,4 +439,29 @@ GLuint NameTable<T>::freeName(GLuint from) const {
     return n;
 }
 
+}  // namespace gl3ds
+
+namespace gl3ds {
+// Objects are allocated with malloc + placement new: the library needs no C++ runtime
+// (C programs link it with gcc).
+template <class T>
+T* allocObj() {
+    void* p = malloc(sizeof(T));
+    if (!p) { setError(GL_OUT_OF_MEMORY); return nullptr; }
+    return new (p) T();
+}
+template <class T>
+void freeObj(T* p) {
+    if (!p) return;
+    p->~T();
+    free(p);
+}
+}  // namespace gl3ds
+
+namespace gl3ds {
+// State setters call this first: a pending immediate-mode batch must be drawn with the state it
+// was specified under.
+inline void flushPending() {
+    if (G.imm.pending) flushImmediate();
+}
 }  // namespace gl3ds

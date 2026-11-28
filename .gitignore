@@ -11,3 +11,6 @@ lib/
 *.lst
 tests/out/
 *.exe
+tools/local.env
+screenshots/*.err
+screenshots/*.log

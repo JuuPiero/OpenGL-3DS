@@ -1,0 +1,290 @@
+// Uploads dirty GL state to citro3d before a draw.
+#include "gl_internal.h"
+#include "core/viewport.h"
+
+namespace gl3ds {
+
+static bool g_scissorEmpty = false;
+bool scissorEmpty() { return g_scissorEmpty; }
+
+static FbGeom currentGeom() {
+    FbGeom g;
+    g.rotated = G.curRotated;
+    g.fbW = G.fbW;
+    g.fbH = G.fbH;
+    g.scale = G.curRotated ? G.ssaa : 1;
+    return g;
+}
+
+static void applyViewport() {
+    FbGeom g = currentGeom();
+    GpuRect r = mapWindowRect(g, G.viewport[0], G.viewport[1], G.viewport[2], G.viewport[3]);
+    C3D_SetViewport((u32)r.x, (u32)r.y, (u32)(r.w > 0 ? r.w : 1), (u32)(r.h > 0 ? r.h : 1));
+    g_scissorEmpty = false;
+    if (G.scissorTest) {
+        GpuRect s = mapWindowRect(g, G.scissor[0], G.scissor[1], G.scissor[2], G.scissor[3]);
+        if (!clampRect(&s, G.fbW, G.fbH)) {
+            g_scissorEmpty = true;
+        } else {
+            C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)s.x, (u32)s.y, (u32)(s.x + s.w), (u32)(s.y + s.h));
+        }
+    }
+}
+
+static void applyDepthTest() {
+    u32 mask = 0;
+    if (G.colorMask[0]) mask |= GPU_WRITE_RED;
+    if (G.colorMask[1]) mask |= GPU_WRITE_GREEN;
+    if (G.colorMask[2]) mask |= GPU_WRITE_BLUE;
+    if (G.colorMask[3]) mask |= GPU_WRITE_ALPHA;
+    // GL: the depth buffer is only written while the depth test is enabled
+    if (G.depthTest && G.depthMask) mask |= GPU_WRITE_DEPTH;
+    C3D_DepthTest(G.depthTest, (GPU_TESTFUNC)mapDepthFunc(G.depthFunc), (GPU_WRITEMASK)mask);
+}
+
+static void applyDepthMap() {
+    bool user = G.program && G.program->linked;
+    float n = G.depthNear, f = G.depthFar;
+    bool w = false;
+    ProjInfo pi = analyzeProjection(G.projStack[G.projDepth]);
+    if (!user && G.depthMode != GL3DS_DEPTH_Z && pi.perspective) w = true;
+    float offset = 0.0f;
+    if (G.polygonOffsetFill) {
+        // units of the 24-bit depth buffer; the PICA has no slope term: `factor` is applied as
+        // a constant of 4 units per unit of factor (documented approximation)
+        offset = (G.polyUnits + 4.0f * G.polyFactor) / 16777215.0f;
+    }
+    float scale, bias = 1.0f - f - offset;  // PICA depth = 1 - window depth
+    if (w) scale = -(f - n) / pi.zNear;     // depth = scale * z_clip + bias (linear in eye z)
+    else scale = -(f - n);                  // depth = scale * z_clip / w + bias
+    C3D_DepthMap(!w, scale, bias);
+    G.wBufferActive = w;
+}
+
+static void applyBlend() {
+    if (G.colorLogicOp) {
+        C3D_ColorLogicOp((GPU_LOGICOP)mapLogicOp(G.logicOp));
+    } else if (G.blend) {
+        C3D_AlphaBlend((GPU_BLENDEQUATION)mapBlendEquation(G.blendEqRgb), (GPU_BLENDEQUATION)mapBlendEquation(G.blendEqA),
+                       (GPU_BLENDFACTOR)mapBlendFactor(G.blendSrcRgb), (GPU_BLENDFACTOR)mapBlendFactor(G.blendDstRgb),
+                       (GPU_BLENDFACTOR)mapBlendFactor(G.blendSrcA), (GPU_BLENDFACTOR)mapBlendFactor(G.blendDstA));
+        C3D_BlendingColor(packABGR8(G.blendColor));
+    } else {
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    }
+}
+
+static void applyStencil() {
+    C3D_StencilTest(G.stencilTest, (GPU_TESTFUNC)mapCompareFunc(G.stencilFunc), G.stencilRef, (int)G.stencilValueMask,
+                    (int)G.stencilWriteMask);
+    C3D_StencilOp((GPU_STENCILOP)mapStencilOp(G.stencilFail), (GPU_STENCILOP)mapStencilOp(G.stencilZFail),
+                  (GPU_STENCILOP)mapStencilOp(G.stencilZPass));
+}
+
+static void applyCull() {
+    GPU_CULLMODE m = GPU_CULL_NONE;
+    if (G.cullFace && G.cullMode != GL_FRONT_AND_BACK) {
+        bool cullCW = (G.cullMode == GL_BACK) == (G.frontFace == GL_CCW);
+        m = cullCW ? GPU_CULL_BACK_CCW : GPU_CULL_FRONT_CCW;
+    }
+    C3D_CullFace(m);
+}
+
+static void writeMatRows(int reg, const Mat4& m, int rows) {
+    C3D_FVec* v = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, reg, rows);
+    for (int r = 0; r < rows; r++) {
+        v[r].x = m.at(r, 0);
+        v[r].y = m.at(r, 1);
+        v[r].z = m.at(r, 2);
+        v[r].w = m.at(r, 3);
+    }
+}
+
+void uploadFFMatrices() {
+    if (G.boundFF < 0) return;
+    const FFProgram& p = G.ff[G.boundFF];
+    const Mat4& mv = G.mvStack[G.mvDepth];
+    Mat4 proj;
+    mat4Mul(proj, picaClipFix(G.curRotated), G.projStack[G.projDepth]);
+    if (p.uMvp >= 0) {
+        Mat4 mvp;
+        mat4Mul(mvp, proj, mv);
+        writeMatRows(p.uMvp, mvp, 4);
+    }
+    if (p.uProj >= 0) writeMatRows(p.uProj, proj, 4);
+    if (p.uMv >= 0) writeMatRows(p.uMv, mv, 4);
+    if (p.uNrm >= 0) {
+        float rows[3][4];
+        mat4NormalMatrix(mv, rows);
+        C3D_FVec* v = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uNrm, 3);
+        for (int r = 0; r < 3; r++) {
+            v[r].x = rows[r][0]; v[r].y = rows[r][1]; v[r].z = rows[r][2]; v[r].w = 0.0f;
+        }
+    }
+    for (int u = 0; u < 3; u++)
+        if (p.uTex[u] >= 0) writeMatRows(p.uTex[u], G.texStack[u][G.texDepth[u]], 2);
+}
+
+static void bindProgram() {
+    bool user = G.program && G.program->linked;
+    if (user) {
+        if (G.boundUser != G.program) {
+            C3D_BindProgram(&G.program->prog);
+            G.boundUser = G.program;
+            G.boundFF = -1;
+            for (int s = 0; s < 2; s++) {
+                memset(G.program->fvDirty[s], 0xFF, sizeof(G.program->fvDirty[s]));
+                G.program->ivDirty[s] = 0xF;
+                G.program->boolDirty[s] = true;
+            }
+            G.dirty |= D_UNIFORMS | D_DEPTHMAP;
+        }
+    } else {
+        int v = G.lighting ? FF_LIT : FF_UNLIT;
+        if (G.boundFF != v) {
+            C3D_BindProgram(&G.ff[v].prog);
+            G.boundFF = v;
+            G.boundUser = nullptr;
+            G.lastColorScale = -1.0f;
+            G.dirty |= D_MATRICES | D_DEPTHMAP;
+        }
+    }
+}
+
+// Texture units sampled by the fixed-function path (enabled + complete) or named by the
+// custom combiners.
+uint8_t usedTextureUnits() {
+    uint8_t mask = 0;
+    bool custom = (G.program && G.program->linked) || G.texCombiners;
+    if (custom) {
+        for (int i = 0; i < G.combiners.stages; i++) {
+            const TevStage& s = G.combiners.st[i];
+            for (int k = 0; k < 3; k++) {
+                int a = (s.srcRgb >> (4 * k)) & 0xF, b = (s.srcAlpha >> (4 * k)) & 0xF;
+                if (a >= pica::SRC_TEXTURE0 && a <= pica::SRC_TEXTURE2) mask |= 1 << (a - pica::SRC_TEXTURE0);
+                if (b >= pica::SRC_TEXTURE0 && b <= pica::SRC_TEXTURE2) mask |= 1 << (b - pica::SRC_TEXTURE0);
+            }
+        }
+        for (int u = 0; u < 3; u++)
+            if ((mask & (1 << u)) && !textureComplete(G.bound2D[u])) mask &= ~(1 << u);
+    } else {
+        for (int u = 0; u < 3; u++)
+            if (G.texture2D[u] && textureComplete(G.bound2D[u])) mask |= 1 << u;
+    }
+    return mask;
+}
+
+static TevStage g_lastTev[6];
+static bool g_lastTevValid = false;
+static uint8_t g_lastBufRgb = 0xFF, g_lastBufA = 0xFF;
+static uint32_t g_lastBufColor = 0;
+uint8_t g_usedUnits = 0;
+
+void invalidateTevCache() { g_lastTevValid = false; }
+
+static ColorMaterialMode colorMaterialMode() {
+    if (!G.colorMaterial) return CM_NONE;
+    switch (G.colorMaterialMode) {
+        case GL_AMBIENT_AND_DIFFUSE: return CM_AMBIENT_AND_DIFFUSE;
+        case GL_DIFFUSE: return CM_DIFFUSE;
+        case GL_AMBIENT: return CM_AMBIENT;
+        case GL_EMISSION: return CM_EMISSION;
+        case GL_SPECULAR: return CM_SPECULAR;
+        default: return CM_NONE;
+    }
+}
+
+static void applyTexEnv() {
+    TevProgram prog;
+    uint8_t units = usedTextureUnits();
+    bool custom = (G.program && G.program->linked) || G.texCombiners;
+    if (custom) {
+        prog.count = G.combiners.stages;
+        for (int i = 0; i < 6; i++) {
+            if (i < G.combiners.stages) prog.stages[i] = G.combiners.st[i];
+            else tevStageInit(&prog.stages[i]);
+        }
+        prog.bufferWriteRgb = G.combiners.bufWriteRgb;
+        prog.bufferWriteAlpha = G.combiners.bufWriteAlpha;
+    } else {
+        TevInput in;
+        in.lighting = G.lighting;
+        in.colorMaterial = G.lighting ? colorMaterialMode() : CM_NONE;
+        float e[4] = {G.material.emission[0], G.material.emission[1], G.material.emission[2], 1.0f};
+        in.emission = packABGR8(e);
+        in.emissionNonZero = (in.emission & 0xFFFFFF) != 0;
+        in.diffuseAlpha = clampUnorm8(G.material.diffuse[3]);
+        in.unitCount = 0;
+        for (int u = 0; u < 3; u++) {
+            if (!(units & (1 << u))) continue;
+            TevUnitInput& ui = in.units[in.unitCount++];
+            ui.unit = u;
+            ui.baseFormat = G.bound2D[u]->baseFormat;
+            ui.env = &G.texEnv[u];
+        }
+        buildTev(in, &prog);
+    }
+    for (int i = 0; i < 6; i++) {
+        const TevStage& s = prog.stages[i];
+        if (g_lastTevValid && memcmp(&s, &g_lastTev[i], sizeof(TevStage)) == 0) continue;
+        C3D_TexEnv* env = C3D_GetTexEnv(i);
+        env->srcRgb = s.srcRgb;
+        env->srcAlpha = s.srcAlpha;
+        env->opRgb = s.opRgb;
+        env->opAlpha = s.opAlpha;
+        env->funcRgb = s.funcRgb;
+        env->funcAlpha = s.funcAlpha;
+        env->color = s.color;
+        env->scaleRgb = s.scaleRgb;
+        env->scaleAlpha = s.scaleAlpha;
+        g_lastTev[i] = s;
+    }
+    g_lastTevValid = true;
+    if (prog.bufferWriteRgb != g_lastBufRgb || prog.bufferWriteAlpha != g_lastBufA) {
+        C3D_TexEnvBufUpdate(C3D_RGB, prog.bufferWriteRgb);
+        C3D_TexEnvBufUpdate(C3D_Alpha, prog.bufferWriteAlpha);
+        g_lastBufRgb = prog.bufferWriteRgb;
+        g_lastBufA = prog.bufferWriteAlpha;
+    }
+    uint32_t bufColor = custom ? G.combiners.bufColor : 0xFFFFFFFFu;
+    if (bufColor != g_lastBufColor) {
+        C3D_TexEnvBufColor(bufColor);
+        g_lastBufColor = bufColor;
+    }
+    g_usedUnits = units;
+}
+
+static void applyTextures() {
+    for (int u = 0; u < 3; u++) {
+        if (g_usedUnits & (1 << u)) {
+            TextureObj* t = G.bound2D[u];
+            textureApplyParams(t);
+            C3D_TexBind(u, &t->tex);
+        } else {
+            C3D_TexBind(u, &G.dummyTex);
+        }
+    }
+}
+
+void validate() {
+    ensureFrame();
+    if (G.dirty & D_PROGRAM) bindProgram();
+    uint32_t d = G.dirty;
+    bool user = G.program && G.program->linked;
+    if (d & D_VIEWPORT) applyViewport();
+    if (d & D_DEPTHTEST) applyDepthTest();
+    if (d & D_DEPTHMAP) applyDepthMap();
+    if (d & D_BLEND) applyBlend();
+    if (d & D_ALPHATEST) C3D_AlphaTest(G.alphaTest, (GPU_TESTFUNC)mapCompareFunc(G.alphaFunc), clampUnorm8(G.alphaRef));
+    if (d & D_STENCIL) applyStencil();
+    if (d & D_CULL) applyCull();
+    if (!user && (d & D_MATRICES)) uploadFFMatrices();
+    if (user && (d & D_UNIFORMS)) uploadUserUniforms();
+    if (d & (D_TEXENV | D_TEXTURES | D_LIGHTING | D_PROGRAM)) applyTexEnv();
+    if (d & (D_TEXTURES | D_TEXENV | D_PROGRAM)) applyTextures();
+    if (d & (D_LIGHTING | D_PROGRAM)) uploadLighting();
+    if (d & (D_FOG | D_DEPTHMAP)) uploadFog();
+    G.dirty = 0;
+}
+
+}  // namespace gl3ds
