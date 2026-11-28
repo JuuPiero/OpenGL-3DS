@@ -59,8 +59,9 @@
 	rsq r6.x, r6.x
 	mul r14.xyz, r14.xyz, r6.x
 
-	; quaternion rotating (0, 0, 1) onto the normal: q = normalize(n.x, n.y, 0, 1 + n.z) /
-	; (0, 0, 1, 0)... computed like the devkitPro fragment_light example
+	; quaternion rotating (0, 0, 1) onto the normal n: (n.x, n.y, 0, 1 + n.z) normalized, i.e.
+	; xy = n.xy / (2 sqrt((1 + n.z) / 2)), z(w) = sqrt((1 + n.z) / 2); n = -Z (degenerate) keeps
+	; the identity (as in the devkitPro fragment_light example)
 	mov r0, myconst.yxxx
 	add r4, ones, r14.z
 	mul r4, half, r4

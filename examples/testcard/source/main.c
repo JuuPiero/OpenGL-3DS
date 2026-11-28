@@ -16,8 +16,9 @@
 //   COMBINE SUBTRACT (texture - primary), COMBINE DOT3_RGB(texture, constant)
 // Top row 4 (multitexture / matrices): unit0 x unit1 stripes, 3 units (unit 2 adds a blue
 //   tint), texture matrix rotate 90 (texcoords turned counter-clockwise: the image turns
-//   clockwise), texture matrix scale 2 (REPEAT), lit quad with
-//   GL_COLOR_MATERIAL, glDrawElements GL_TRIANGLE_STRIP, GL_UNSIGNED_INT indices, GL_TRIANGLE_FAN
+//   clockwise), texture matrix scale 2 (REPEAT), lit + 2 texture units (GL_COLOR_MATERIAL
+//   orange; unit 1 = COMBINE REPLACE(GL_PRIMARY_COLOR): plain orange, no stripes),
+//   glDrawElements GL_TRIANGLE_STRIP, GL_UNSIGNED_INT indices, GL_TRIANGLE_FAN
 // Bottom row 1 (sampling): REPEAT, MIRRORED_REPEAT, CLAMP_TO_EDGE, CLAMP_TO_BORDER (cyan),
 //   NEAREST, LINEAR, mip level colors (1/4 size quad: level 2 = blue), generated mipmaps
 // Bottom row 2 (depth / masks): GL_LESS (red behind green: green wins), GL_GREATER after a
@@ -268,7 +269,9 @@ static void topScreen(void) {
     glLoadIdentity();
     glMatrixMode(GL_MODELVIEW);
     glDisable(GL_TEXTURE_2D);
-    // lit quad with color material (normal towards the viewer: +z, the y flip keeps z)
+    // lit quad with color material (normal towards the viewer), unit 0 stripes x lit color,
+    // unit 1 GL_COMBINE REPLACE(GL_PRIMARY_COLOR): the lit color reaches unit 1 through the
+    // combiner buffer -> plain lit orange, no stripes
     glEnable(GL_LIGHTING);
     glEnable(GL_LIGHT0);
     glEnable(GL_COLOR_MATERIAL);
@@ -276,7 +279,22 @@ static void topScreen(void) {
     glLightfv(GL_LIGHT0, GL_POSITION, lp);
     glNormal3f(0, 0, 1);
     glColor4f(1.0f, 0.5f, 0.0f, 1);  // lit orange (ambient 0.2 + diffuse 1)
-    colorCell(4, 3, 4, 0);
+    useTex(tex[14]);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glActiveTexture(GL_TEXTURE1);
+    useTex(tex[1]);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PRIMARY_COLOR);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PRIMARY_COLOR);
+    glActiveTexture(GL_TEXTURE0);
+    texCell(4, 3, 1);
+    glActiveTexture(GL_TEXTURE1);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glDisable(GL_TEXTURE_2D);
+    glActiveTexture(GL_TEXTURE0);
+    glDisable(GL_TEXTURE_2D);
     glDisable(GL_COLOR_MATERIAL);
     glDisable(GL_LIGHTING);
     // indexed triangle strip / 32-bit indices / fan

@@ -51,7 +51,6 @@ extern "C" {
  * gl3dsShaderEntry(shader, index) picks another. Geometry shaders use GL_GEOMETRY_SHADER. */
 #define GL_SHADER_BINARY_PICA_3DS         0x9A30
 
-typedef GLuint (GLAPIENTRY *PFNGLCREATESHADERPROC)(GLenum type);
 
 GLAPI GLuint GLAPIENTRY glCreateShader(GLenum type);
 GLAPI void GLAPIENTRY glDeleteShader(GLuint shader);
