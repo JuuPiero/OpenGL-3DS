@@ -1,0 +1,13 @@
+build/
+lib/
+*.3dsx
+*.elf
+*.smdh
+*.shbin
+*.t3x
+*.o
+*.d
+*.map
+*.lst
+tests/out/
+*.exe

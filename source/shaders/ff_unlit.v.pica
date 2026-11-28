@@ -1,0 +1,37 @@
+; Opengl3DS fixed-function vertex shader, without lighting.
+; Inputs: v0 position, v1 color, v3..v5 texture coordinates (v2 = normal, unused here).
+; The color is multiplied by attrscale.x (1/255 for unsigned byte color arrays, 1 otherwise).
+
+.entry unlit_main
+.fvec mvp[4]
+.fvec texmtx0[2], texmtx1[2], texmtx2[2]
+.fvec attrscale
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+.out outtc1 texcoord1
+.out outtc2 texcoord2
+
+.alias inpos v0
+.alias inclr v1
+.alias intc0 v3
+.alias intc1 v4
+.alias intc2 v5
+
+.proc unlit_main
+	dp4 outpos.x, mvp[0], inpos
+	dp4 outpos.y, mvp[1], inpos
+	dp4 outpos.z, mvp[2], inpos
+	dp4 outpos.w, mvp[3], inpos
+
+	mul outclr, attrscale.xxxx, inclr
+
+	dp4 outtc0.x, texmtx0[0], intc0
+	dp4 outtc0.y, texmtx0[1], intc0
+	dp4 outtc1.x, texmtx1[0], intc1
+	dp4 outtc1.y, texmtx1[1], intc1
+	dp4 outtc2.x, texmtx2[0], intc2
+	dp4 outtc2.y, texmtx2[1], intc2
+	end
+.end

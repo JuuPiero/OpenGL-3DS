@@ -1,0 +1,439 @@
+// Internal state of the GL implementation on top of citro3d.
+//
+// Conventions:
+//  - One global Context `G` in static storage: citro3d keeps pointers into it (light env,
+//    lights, LUTs, framebuffers), so nothing in it may move.
+//  - Entry points record GL state and set dirty bits; draw calls run validate(), which uploads
+//    only dirty state to citro3d (which has its own dirty tracking for the GPU registers).
+//  - "Stamps" track GPU work: G.stamp is the generation being recorded, G.completed the last
+//    one known finished. An object whose useStamp > G.completed may still be read by the GPU:
+//    modifying it copies it first (buffers, textures) and freeing it is deferred.
+#pragma once
+#include <3ds.h>
+#include <citro3d.h>
+#include <GL/gl.h>
+#include <gl3ds.h>
+#include <cstdint>
+#include <cstring>
+#include "core/mat4.h"
+#include "core/tev.h"
+#include "core/glmap.h"
+#include "core/luts.h"
+
+namespace gl3ds {
+
+// ---------------------------------------------------------------------------------------------
+// Dirty bits
+enum : uint32_t {
+    D_FRAMEBUFFER = 1u << 0,   // render target selection
+    D_VIEWPORT    = 1u << 1,   // viewport + scissor
+    D_DEPTHTEST   = 1u << 2,   // depth test / func / write mask / color mask
+    D_DEPTHMAP    = 1u << 3,   // depth range, polygon offset, Z/W buffer
+    D_BLEND       = 1u << 4,   // blend / logic op
+    D_ALPHATEST   = 1u << 5,
+    D_STENCIL     = 1u << 6,
+    D_CULL        = 1u << 7,
+    D_PROGRAM     = 1u << 8,   // shader program selection (fixed-function variant / user)
+    D_MATRICES    = 1u << 9,   // fixed-function transform uniforms
+    D_TEXTURES    = 1u << 10,  // texture unit bindings / parameters
+    D_TEXENV      = 1u << 11,  // combiner stages
+    D_LIGHTING    = 1u << 12,  // light env parameters
+    D_FOG         = 1u << 13,
+    D_UNIFORMS    = 1u << 14,  // user program uniforms
+    D_ALL         = 0xFFFFFFFFu,
+};
+
+// ---------------------------------------------------------------------------------------------
+// Objects
+
+template <class T>
+struct NameTable {
+    T** items = nullptr;
+    uint32_t cap = 0;
+    T* get(GLuint name) const { return name < cap ? items[name] : nullptr; }
+    bool set(GLuint name, T* obj);   // grows the table (allocation only when names grow)
+    GLuint freeName(GLuint from = 1) const;
+};
+
+struct BufferObj {
+    GLuint name = 0;
+    uint8_t* data = nullptr;  // linear memory
+    uint32_t size = 0;
+    GLenum usage = GL_STATIC_DRAW;
+    bool mapped = false;
+    uint32_t useStamp = 0;
+};
+
+struct TextureObj {
+    GLuint name = 0;
+    GLenum target = 0;          // GL_TEXTURE_2D once bound
+    C3D_Tex tex;                // tex.data == nullptr while no storage
+    bool vram = false;
+    int levels = 0;             // allocated mip levels beyond level 0 (C3D maxLevel)
+    int glWidth = 0, glHeight = 0;  // GL level-0 size (before padding to 8)
+    int repX = 1, repY = 1;     // replication factor of images smaller than 8x8
+    pica::TexFmt fmt = pica::TF_NONE;
+    GLenum baseFormat = GL_RGBA;
+    GLint internalFormat = GL_RGBA;
+    uint32_t definedLevels = 0; // bit n: level n was specified
+    // parameters
+    GLenum minFilter = GL_NEAREST_MIPMAP_LINEAR, magFilter = GL_LINEAR;
+    GLenum wrapS = GL_REPEAT, wrapT = GL_REPEAT;
+    float border[4] = {0, 0, 0, 0};
+    float lodBias = 0.0f;
+    int maxLevelParam = 1000;
+    bool generateMipmap = false;
+    uint32_t useStamp = 0;
+    int fboRefs = 0;
+};
+
+struct ShaderObj {
+    GLuint name = 0;
+    GLenum type = 0;
+    uint32_t* code = nullptr;   // persistent copy of the shbin (DVLB points into it)
+    DVLB_s* dvlb = nullptr;
+    int entry = 0;
+    bool compiled = false;
+    bool deletePending = false;
+    int refs = 0;
+    const char* log = "";
+};
+
+struct ProgramObj {
+    GLuint name = 0;
+    ShaderObj* vs = nullptr;
+    ShaderObj* gs = nullptr;
+    shaderProgram_s prog;
+    bool progInit = false;
+    bool linked = false;
+    bool deletePending = false;
+    const char* log = "";
+    int gsStride = 0;
+    // uniform shadow (per stage): float regs, int regs, bools
+    C3D_FVec fv[2][96];
+    C3D_IVec iv[2][4];
+    uint16_t bools[2];
+    uint32_t fvDirty[2][3];     // 96 bits
+    uint8_t ivDirty[2];
+    bool boolDirty[2];
+    uint16_t inputMask = 0;     // input registers declared by the vertex shader (if known)
+};
+
+struct RenderbufferObj {
+    GLuint name = 0;
+    GLenum format = 0;
+    int width = 0, height = 0;
+    void* buf = nullptr;        // VRAM
+    GPU_DEPTHBUF depthFmt = GPU_RB_DEPTH24_STENCIL8;
+    uint32_t useStamp = 0;
+};
+
+struct FramebufferObj {
+    GLuint name = 0;
+    TextureObj* color = nullptr;
+    int colorLevel = 0;
+    RenderbufferObj* depth = nullptr;
+    C3D_FrameBuf fb;
+    bool fbValid = false;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Vertex arrays
+
+struct ArrayState {
+    bool enabled = false;
+    GLint size = 4;
+    GLenum type = GL_FLOAT;
+    GLsizei stride = 0;          // as given (0 = packed)
+    const uint8_t* pointer = nullptr;
+    BufferObj* buffer = nullptr; // bound GL_ARRAY_BUFFER at *Pointer time (pointer = offset)
+    GLboolean normalized = GL_FALSE;
+};
+
+enum { ATTR_POS = 0, ATTR_COLOR = 1, ATTR_NORMAL = 2, ATTR_TC0 = 3, ATTR_TC1 = 4, ATTR_TC2 = 5 };
+
+// ---------------------------------------------------------------------------------------------
+// Lighting / fog / texture environment
+
+struct LightState {
+    float ambient[4] = {0, 0, 0, 1};
+    float diffuse[4] = {0, 0, 0, 1};
+    float specular[4] = {0, 0, 0, 1};
+    float position[4] = {0, 0, 1, 0};   // eye space
+    float spotDir[3] = {0, 0, -1};      // eye space
+    float spotExponent = 0.0f, spotCutoff = 180.0f;
+    float att[3] = {1, 0, 0};
+};
+
+struct MaterialState {
+    float ambient[4] = {0.2f, 0.2f, 0.2f, 1.0f};
+    float diffuse[4] = {0.8f, 0.8f, 0.8f, 1.0f};
+    float specular[4] = {0, 0, 0, 1};
+    float emission[4] = {0, 0, 0, 1};
+    float shininess = 0.0f;
+};
+
+// Persistent citro3d lighting objects (never move).
+struct PicaLights {
+    C3D_LightEnv env;
+    C3D_Light lights[8];
+    C3D_LightLut specLut;
+    C3D_LightLut spotLut[8];
+    C3D_LightLutDA daLut[8];
+    float specShininess = -1.0f;
+    float spotKey[8][2];
+    float daKey[8][3];
+};
+
+struct CombinerState {
+    int stages = 1;
+    TevStage st[6];
+    uint8_t bufWriteRgb = 0, bufWriteAlpha = 0;
+    uint32_t bufColor = 0xFFFFFFFF;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Immediate mode
+
+struct ImmediateState {
+    bool inside = false;     // between glBegin / glEnd
+    GLenum mode = 0;
+    uint8_t* base = nullptr; // first vertex of the current batch in the ring
+    uint32_t count = 0;      // vertices in the batch (including earlier merged glBegin/glEnd)
+    uint32_t primStart = 0;  // first vertex of the current glBegin
+    uint16_t stride = 0;
+    uint8_t layout = 0;      // bit 0 normal, bits 1..3 texcoord units
+    bool pending = false;    // a batch waits to be drawn (can be merged with the next glBegin)
+    float color[4] = {1, 1, 1, 1};
+    float normal[3] = {0, 0, 1};
+    float tc[3][4] = {{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}};
+};
+
+// ---------------------------------------------------------------------------------------------
+// Fixed-function shader variants
+
+enum { FF_UNLIT = 0, FF_LIT = 1, FF_COUNT = 2 };
+
+struct FFProgram {
+    shaderProgram_s prog;
+    int8_t uMvp = -1, uProj = -1, uMv = -1, uNrm = -1, uTex[3] = {-1, -1, -1}, uScale = -1;
+};
+
+struct DeferredFree {
+    void* ptr;
+    uint32_t stamp;
+    uint8_t kind;  // 0 linear, 1 vram
+};
+
+// ---------------------------------------------------------------------------------------------
+
+struct Context {
+    bool initialized = false;
+    bool inFrame = false;
+    uint32_t flags = 0;
+    GLenum error = GL_NO_ERROR;
+    uint32_t dirty = D_ALL;
+
+    // GPU work tracking
+    uint32_t stamp = 1, completed = 0;
+    uint32_t queueEntries = 0;       // gx queue entries added during this frame
+    DeferredFree* frees = nullptr;
+    uint32_t freeCount = 0, freeCap = 0;
+
+    // linear ring for client arrays / immediate mode
+    uint8_t* ring = nullptr;
+    uint32_t ringSize = 0, ringUsed = 0, ringPeak = 0;
+
+    // render targets
+    C3D_RenderTarget* screens[3] = {nullptr, nullptr, nullptr};  // top left, top right, bottom
+    int screen = GL3DS_SCREEN_TOP, eye = GL3DS_EYE_LEFT;
+    int ssaa = 1;
+    bool stereo = false;
+    FramebufferObj* drawFbo = nullptr;   // null = default (screen)
+    C3D_FrameBuf* curFb = nullptr;       // framebuffer drawn on (valid in a frame)
+    bool curRotated = true;
+    int fbW = 240, fbH = 400;            // GPU framebuffer size
+    int winW = 400, winH = 240;          // GL window size
+
+    // fixed-function programs
+    FFProgram ff[FF_COUNT];
+    DVLB_s* ffDvlb = nullptr;
+    int boundFF = -1;                    // FF variant bound in citro3d (-1 = none / user)
+    ProgramObj* boundUser = nullptr;
+    C3D_Tex dummyTex;                    // 8x8 white, bound to unused units
+
+    // ------------------------------------------------------------------ GL state
+    // capabilities
+    bool depthTest = false, blend = false, alphaTest = false, stencilTest = false, cullFace = false;
+    bool scissorTest = false, lighting = false, colorMaterial = false, fog = false, polygonOffsetFill = false;
+    bool colorLogicOp = false, normalize = false, rescaleNormal = false, dither = true;
+    bool texCombiners = false;
+    bool texture2D[3] = {false, false, false};
+    bool lightEnabled[8] = {false};
+
+    GLint viewport[4] = {0, 0, 400, 240};
+    float depthNear = 0.0f, depthFar = 1.0f;
+    GLint scissor[4] = {0, 0, 400, 240};
+    float clearColor[4] = {0, 0, 0, 0};
+    float clearDepth = 1.0f;
+    GLint clearStencil = 0;
+    GLenum depthFunc = GL_LESS;
+    bool depthMask = true;
+    bool colorMask[4] = {true, true, true, true};
+    GLenum blendSrcRgb = GL_ONE, blendDstRgb = GL_ZERO, blendSrcA = GL_ONE, blendDstA = GL_ZERO;
+    GLenum blendEqRgb = GL_FUNC_ADD, blendEqA = GL_FUNC_ADD;
+    float blendColor[4] = {0, 0, 0, 0};
+    GLenum logicOp = GL_COPY;
+    GLenum alphaFunc = GL_ALWAYS;
+    float alphaRef = 0.0f;
+    GLenum stencilFunc = GL_ALWAYS;
+    GLint stencilRef = 0;
+    GLuint stencilValueMask = 0xFF, stencilWriteMask = 0xFF;
+    GLenum stencilFail = GL_KEEP, stencilZFail = GL_KEEP, stencilZPass = GL_KEEP;
+    GLenum cullMode = GL_BACK, frontFace = GL_CCW;
+    float polyFactor = 0.0f, polyUnits = 0.0f;
+    GLenum shadeModel = GL_SMOOTH;
+    float lineWidth = 1.0f, pointSize = 1.0f;
+    int unpackAlignment = 4, packAlignment = 4;
+    int depthMode = GL3DS_DEPTH_AUTO;
+    bool everStencil = false;            // stencil test was used: depth-only clears keep stencil
+
+    // matrices
+    GLenum matrixMode = GL_MODELVIEW;
+    Mat4 mvStack[32];
+    Mat4 projStack[4];
+    Mat4 texStack[3][4];
+    int mvDepth = 0, projDepth = 0, texDepth[3] = {0, 0, 0};
+
+    // texture units
+    int activeTexture = 0, clientActiveTexture = 0;
+    TextureObj* bound2D[3] = {nullptr, nullptr, nullptr};
+    TextureObj defaultTex[3];            // texture object 0 per unit
+    TexEnvState texEnv[3];
+    CombinerState combiners;
+
+    // arrays / buffers
+    ArrayState arrays[6];                // ATTR_POS .. ATTR_TC2 (fixed function)
+    ArrayState attribs[16];              // generic attributes (programmable path)
+    float attribValue[16][4];
+    uint16_t attribSetMask = 0;          // generic attributes given a value with glVertexAttrib
+    BufferObj* arrayBuffer = nullptr;
+    BufferObj* elementBuffer = nullptr;
+    float curColor[4] = {1, 1, 1, 1};
+    float curNormal[3] = {0, 0, 1};
+    float curTexCoord[3][4] = {{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}};
+
+    // lighting
+    LightState lights[8];
+    MaterialState material;
+    float lightModelAmbient[4] = {0.2f, 0.2f, 0.2f, 1.0f};
+    bool lightModelTwoSide = false;
+    GLenum colorMaterialMode = GL_AMBIENT_AND_DIFFUSE;
+    PicaLights pl;
+
+    // fog
+    GLenum fogMode = GL_EXP;
+    float fogDensity = 1.0f, fogStart = 0.0f, fogEnd = 1.0f;
+    float fogColor[4] = {0, 0, 0, 0};
+    C3D_FogLut fogLut;
+
+    // objects
+    NameTable<BufferObj> buffers;
+    NameTable<TextureObj> textures;
+    NameTable<ShaderObj> shaders;     // shaders and programs share a name space
+    NameTable<ProgramObj> programs;
+    NameTable<RenderbufferObj> renderbuffers;
+    NameTable<FramebufferObj> framebuffers;
+    RenderbufferObj* boundRenderbuffer = nullptr;
+    ProgramObj* program = nullptr;    // glUseProgram
+
+    ImmediateState imm;
+
+    // statistics
+    gl3dsStats stats;
+    uint32_t frameDraws = 0, frameVerts = 0, frameFlushes = 0;
+
+    // validate() caches
+    C3D_AttrInfo lastAttr;
+    uint32_t lastFixedSig[12];
+    float lastFixed[12][4];
+    float lastColorScale = -1.0f;
+    bool wBufferActive = false;
+};
+
+extern Context G;
+
+// ---------------------------------------------------------------------------------------------
+// helpers (context.cpp)
+void setError(GLenum e);
+#define GL3DS_ERR(e) ::gl3ds::setError(e)
+void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void markDirty(uint32_t bits);         // also flushes a pending immediate-mode batch
+void ensureFrame();                    // begins the frame / binds the target if needed
+void gpuFlushAndWait();                // submits recorded work and waits (mid-frame)
+void deferFree(void* p, bool vram);
+void processFrees();
+uint8_t* ringAlloc(uint32_t bytes, uint32_t align = 8);  // may flush the GPU; null if too big
+bool checkCommandSpace(uint32_t words); // flushes mid-frame when the command buffer is full
+bool objectInUse(uint32_t useStamp);
+void* linearAllocTracked(size_t size);
+
+// state upload (validate.cpp)
+void validate();
+void validateClear();
+void applyFramebuffer();
+void uploadFFMatrices();
+
+// immediate mode (immediate.cpp)
+void flushImmediate();
+
+// textures (texture.cpp)
+TextureObj* currentTexture(GLenum target);
+void textureApplyParams(TextureObj* t);
+bool textureComplete(const TextureObj* t);
+bool textureMakeVram(TextureObj* t);
+void textureInitDefaults(TextureObj* t, GLuint name);
+
+// lighting / fog (lighting.cpp, fog.cpp)
+void uploadLighting();
+void uploadFog();
+
+// draws (arrays.cpp)
+void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum indexType, const void* indices,
+                  bool rangeKnown, uint32_t rmin, uint32_t rmax);
+
+// programs (program.cpp)
+void uploadUserUniforms();
+void initFFPrograms();
+
+// framebuffers (framebuffer.cpp)
+bool framebufferBind(FramebufferObj* f);
+void clearInternal(GLbitfield mask);
+
+// matrices (matrix.cpp)
+Mat4& curMatrix();
+void matrixChanged();
+
+template <class T>
+bool NameTable<T>::set(GLuint name, T* obj) {
+    if (name >= cap) {
+        uint32_t ncap = cap ? cap : 64;
+        while (ncap <= name) ncap *= 2;
+        T** n = (T**)realloc(items, ncap * sizeof(T*));
+        if (!n) return false;
+        memset(n + cap, 0, (ncap - cap) * sizeof(T*));
+        items = n;
+        cap = ncap;
+    }
+    items[name] = obj;
+    return true;
+}
+
+template <class T>
+GLuint NameTable<T>::freeName(GLuint from) const {
+    GLuint n = from ? from : 1;
+    while (n < cap && items[n]) n++;
+    return n;
+}
+
+}  // namespace gl3ds

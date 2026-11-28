@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+*.shbin binary
+*.t3x binary

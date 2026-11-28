@@ -1,0 +1,65 @@
+// PICA200 constants used by the pure (host-testable) parts of the library.
+// The values mirror libctru's GPU_* enums; source/checks.cpp static_asserts that they match.
+#pragma once
+#include <cstdint>
+
+namespace gl3ds {
+namespace pica {
+
+// GPU_TESTFUNC
+enum : uint8_t { NEVER = 0, ALWAYS = 1, EQUAL = 2, NOTEQUAL = 3, LESS = 4, LEQUAL = 5, GREATER = 6, GEQUAL = 7 };
+// GPU_BLENDEQUATION
+enum : uint8_t { BLEND_ADD = 0, BLEND_SUBTRACT = 1, BLEND_REVERSE_SUBTRACT = 2, BLEND_MIN = 3, BLEND_MAX = 4 };
+// GPU_BLENDFACTOR
+enum : uint8_t {
+    BF_ZERO = 0, BF_ONE = 1, BF_SRC_COLOR = 2, BF_ONE_MINUS_SRC_COLOR = 3, BF_DST_COLOR = 4,
+    BF_ONE_MINUS_DST_COLOR = 5, BF_SRC_ALPHA = 6, BF_ONE_MINUS_SRC_ALPHA = 7, BF_DST_ALPHA = 8,
+    BF_ONE_MINUS_DST_ALPHA = 9, BF_CONSTANT_COLOR = 10, BF_ONE_MINUS_CONSTANT_COLOR = 11,
+    BF_CONSTANT_ALPHA = 12, BF_ONE_MINUS_CONSTANT_ALPHA = 13, BF_SRC_ALPHA_SATURATE = 14,
+};
+// GPU_STENCILOP
+enum : uint8_t { ST_KEEP = 0, ST_ZERO = 1, ST_REPLACE = 2, ST_INCR = 3, ST_DECR = 4, ST_INVERT = 5, ST_INCR_WRAP = 6, ST_DECR_WRAP = 7 };
+// GPU_LOGICOP
+enum : uint8_t {
+    LO_CLEAR = 0, LO_AND = 1, LO_AND_REVERSE = 2, LO_COPY = 3, LO_SET = 4, LO_COPY_INVERTED = 5,
+    LO_NOOP = 6, LO_INVERT = 7, LO_NAND = 8, LO_OR = 9, LO_NOR = 10, LO_XOR = 11, LO_EQUIV = 12,
+    LO_AND_INVERTED = 13, LO_OR_REVERSE = 14, LO_OR_INVERTED = 15,
+};
+// GPU_TEXTURE_WRAP_PARAM
+enum : uint8_t { WRAP_CLAMP_TO_EDGE = 0, WRAP_CLAMP_TO_BORDER = 1, WRAP_REPEAT = 2, WRAP_MIRRORED_REPEAT = 3 };
+// GPU_TEXCOLOR
+enum TexFmt : uint8_t {
+    TF_RGBA8 = 0, TF_RGB8 = 1, TF_RGBA5551 = 2, TF_RGB565 = 3, TF_RGBA4 = 4, TF_LA8 = 5, TF_HILO8 = 6,
+    TF_L8 = 7, TF_A8 = 8, TF_LA4 = 9, TF_L4 = 10, TF_A4 = 11, TF_ETC1 = 12, TF_ETC1A4 = 13, TF_NONE = 0xFF,
+};
+// GPU_TEVSRC
+enum : uint8_t {
+    SRC_PRIMARY_COLOR = 0x0, SRC_FRAGMENT_PRIMARY = 0x1, SRC_FRAGMENT_SECONDARY = 0x2,
+    SRC_TEXTURE0 = 0x3, SRC_TEXTURE1 = 0x4, SRC_TEXTURE2 = 0x5, SRC_TEXTURE3 = 0x6,
+    SRC_PREVIOUS_BUFFER = 0xD, SRC_CONSTANT = 0xE, SRC_PREVIOUS = 0xF,
+};
+// GPU_TEVOP_RGB
+enum : uint8_t {
+    OPC_SRC_COLOR = 0x0, OPC_ONE_MINUS_SRC_COLOR = 0x1, OPC_SRC_ALPHA = 0x2, OPC_ONE_MINUS_SRC_ALPHA = 0x3,
+    OPC_SRC_R = 0x4, OPC_ONE_MINUS_SRC_R = 0x5, OPC_SRC_G = 0x8, OPC_ONE_MINUS_SRC_G = 0x9,
+    OPC_SRC_B = 0xC, OPC_ONE_MINUS_SRC_B = 0xD,
+};
+// GPU_TEVOP_A
+enum : uint8_t {
+    OPA_SRC_ALPHA = 0x0, OPA_ONE_MINUS_SRC_ALPHA = 0x1, OPA_SRC_R = 0x2, OPA_ONE_MINUS_SRC_R = 0x3,
+    OPA_SRC_G = 0x4, OPA_ONE_MINUS_SRC_G = 0x5, OPA_SRC_B = 0x6, OPA_ONE_MINUS_SRC_B = 0x7,
+};
+// GPU_COMBINEFUNC
+enum : uint8_t {
+    FN_REPLACE = 0, FN_MODULATE = 1, FN_ADD = 2, FN_ADD_SIGNED = 3, FN_INTERPOLATE = 4, FN_SUBTRACT = 5,
+    FN_DOT3_RGB = 6, FN_DOT3_RGBA = 7, FN_MULTIPLY_ADD = 8, FN_ADD_MULTIPLY = 9,
+};
+// GPU_TEVSCALE
+enum : uint8_t { SCALE_1 = 0, SCALE_2 = 1, SCALE_4 = 2 };
+// GPU_FORMATS (vertex attributes)
+enum : uint8_t { ATTR_BYTE = 0, ATTR_UNSIGNED_BYTE = 1, ATTR_SHORT = 2, ATTR_FLOAT = 3, ATTR_NONE = 0xFF };
+// GPU_Primitive_t
+enum : uint16_t { PRIM_TRIANGLES = 0x0000, PRIM_TRIANGLE_STRIP = 0x0100, PRIM_TRIANGLE_FAN = 0x0200, PRIM_GEOMETRY = 0x0300 };
+
+}  // namespace pica
+}  // namespace gl3ds
