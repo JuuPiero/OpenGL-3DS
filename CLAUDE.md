@@ -100,7 +100,7 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
   Uniform registers: float `0x10..0x6F` (location = reg − 0x10), int `0x70..`, bool `0x78..`.
   7 output registers fit (pos, color, 3 texcoords, view, normalquat). GS: `.gsh point c0`,
   `name.v.pica` + `name.g.pica` -> one shbin (DVLE 0 VS, DVLE 1 GS) via devkitPro's rule.
-- With `factor_3d = 100` Citra reported the 3D slider as 1.0 (0 when unset); GPU time stats from
+- With `factor_3d = 100` Citra reported the 3D slider as 1.0; GPU time stats from
   Citra are not meaningful.
 
 ## Gotchas in this code base
