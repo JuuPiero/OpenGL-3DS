@@ -18,10 +18,26 @@ static bool renderableColor(pica::TexFmt f) { return f <= pica::TF_RGBA4; }
 // Depth-texture-only framebuffers (shadow maps): see fboShadowUpdate.
 static GLenum fboShadowStatus(FramebufferObj* f);
 static bool fboShadowUpdate(FramebufferObj* f);
-static GLenum fboShadowStatus(FramebufferObj* f) { (void)f; return GL_FRAMEBUFFER_UNSUPPORTED; }
-static bool fboShadowUpdate(FramebufferObj* f) { (void)f; return false; }
+static GLenum fboShadowStatus(FramebufferObj* f) {
+    if (!f->depthTex) return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
+    if (f->depth) return GL_FRAMEBUFFER_UNSUPPORTED;
+    TextureObj* t = f->depthTex;
+    if (!t->tex.data || !(t->definedLevels & 1)) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+    return GL_FRAMEBUFFER_COMPLETE;
+}
+// Shadow map: the depth texture's RGBA8 storage is the color buffer of the PICA shadow mode
+// (24-bit depth + 8-bit intensity per texel, nearest depth kept); no depth buffer.
+static bool fboShadowUpdate(FramebufferObj* f) {
+    TextureObj* t = f->depthTex;
+    if (!t->vram && !textureMakeVram(t)) return false;
+    C3D_FrameBufTex(&f->fb, &t->tex, GPU_TEXFACE_2D, 0);
+    C3D_FrameBufDepth(&f->fb, nullptr, GPU_RB_DEPTH24);
+    f->fbValid = true;
+    return true;
+}
 
 static GLenum fboStatus(FramebufferObj* f) {
+    if (f->depthTex && (f->color || f->colorRb)) return GL_FRAMEBUFFER_UNSUPPORTED;   // shadow maps render alone
     if (!f->color && !f->colorRb && !f->depth && !f->depthTex) return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
     if (f->colorRb) {
         RenderbufferObj* r = f->colorRb;
@@ -183,6 +199,18 @@ void clearInternal(GLbitfield mask) {
     flushImmediate();
     ensureFrame();
     if (g_fbIncomplete) { GL3DS_ERR(GL_INVALID_FRAMEBUFFER_OPERATION); return; }
+    if (G.shadowPass) {
+        // shadow map: "depth" lives in the texture: fill 24-bit depth (big-endian) + intensity 255
+        if (!(mask & GL_DEPTH_BUFFER_BIT)) return;
+        u32 d = (u32)(G.clearDepth * 16777215.0f + 0.5f);
+        u32 v = (d >> 16) | (((d >> 8) & 0xFF) << 8) | ((d & 0xFF) << 16) | 0xFF000000u;
+        checkCommandSpace(64);
+        C3D_FrameSplit(0);
+        C3D_FrameBufClear(G.curFb, C3D_CLEAR_COLOR, v, 0);
+        G.queueEntries += 2;
+        C3D_SetFrameBuf(G.curFb);
+        return;
+    }
     C3D_FrameBuf* fb = G.curFb;
     bool color = (mask & GL_COLOR_BUFFER_BIT) != 0 && fb->colorBuf;
     bool depth = (mask & GL_DEPTH_BUFFER_BIT) != 0 && fb->depthBuf;
@@ -290,7 +318,18 @@ void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, 
     if (target != GL_FRAMEBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     FramebufferObj* f = G.drawFbo;
     if (!f) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
-    if (attachment != GL_COLOR_ATTACHMENT0) { GL3DS_ERR(attachment == GL_DEPTH_ATTACHMENT ? GL_INVALID_OPERATION : GL_INVALID_ENUM); return; }
+    if (attachment == GL_DEPTH_ATTACHMENT) {
+        TextureObj* d = texture ? G.textures.get(texture) : nullptr;
+        if (texture && (!d || textarget != GL_TEXTURE_2D || !d->depthTex)) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+        flushImmediate();
+        f->depthTex = d;
+        f->depth = nullptr;
+        f->fbValid = false;
+        if (d && d->tex.data && !f->color && !f->colorRb) fboUpdate(f);
+        markDirty(D_FRAMEBUFFER);
+        return;
+    }
+    if (attachment != GL_COLOR_ATTACHMENT0) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     TextureObj* t = nullptr;
     if (texture) {
         if (textarget != GL_TEXTURE_2D) { GL3DS_ERR(GL_INVALID_ENUM); return; }

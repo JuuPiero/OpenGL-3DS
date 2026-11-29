@@ -184,6 +184,9 @@ void textureApplyParams(TextureObj* t) {
     t->tex.minLevel = (u8)minLevel;
     C3D_TexSetLodBias(&t->tex, t->lodBias);
     t->tex.border = packABGR8(t->border);
+    // depth textures compared on PICA unit 0: shadow texture mode (see shadowSampling)
+    t->tex.param &= ~(GPU_TEXTURE_MODE(7) | GPU_TEXTURE_SHADOW_PARAM);
+    t->tex.param |= GPU_TEXTURE_MODE(t->isCube ? GPU_TEX_CUBE_MAP : GPU_TEX_2D);
 }
 
 static void generateMipmaps(TextureObj* t) {
@@ -373,7 +376,15 @@ static void texImage(GLenum target, GLint level, GLint internalformat, GLsizei w
     if (border != 0 || !validLevelSize(level, width, height)) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     if (face >= 0 && width != height) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     TexFormatInfo fi;
-    if (!chooseTexFormat(internalformat, format, type, &fi)) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    bool depthFmt = format == GL_DEPTH_COMPONENT;
+    if (depthFmt) {
+        // depth texture (shadow map): PICA shadow storage = RGBA8 (24-bit depth + 8-bit intensity);
+        // initial content: far depth, fully lit (data given by the application is not used)
+        if (face >= 0 || target == GL_TEXTURE_1D) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+        fi.fmt = pica::TF_RGBA8;
+        fi.baseFormat = GL_LUMINANCE;
+        pixels = nullptr;
+    } else if (!chooseTexFormat(internalformat, format, type, &fi)) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     flushImmediate();
     PixelSource src = {(const uint8_t*)pixels, width, height, format, type, unpackRowBytes(width, format, type, G.unpackAlignment)};
     uint8_t* resampled = nullptr;
@@ -411,7 +422,8 @@ static void texImage(GLenum target, GLint level, GLint internalformat, GLsizei w
         t->repY = sh / ph;
         t->baseFormat = fi.baseFormat;
         t->internalFormat = internalformat;
-        t->depthTex = format == GL_DEPTH_COMPONENT;
+        t->depthTex = depthFmt;
+        if (depthFmt && !t->vram && t->tex.data) memset(t->tex.data, 0xFF, t->tex.size);   // far, lit
         if (face >= 0) t->facesDefined |= (uint8_t)(1u << face);
         if (face < 0 || t->facesDefined == 0x3F) t->definedLevels |= 1;
         if (pixels) {

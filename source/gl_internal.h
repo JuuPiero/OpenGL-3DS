@@ -458,6 +458,7 @@ struct Context {
     bool wBufferActive = false;
     bool frameSawW = false, frameSawZ = false, mixedDepth = false;   // automatic Z-buffer (validate.cpp)
     bool listCompiling = false, listExecute = false;                 // display lists (dlist.cpp)
+    bool shadowPass = false;             // drawing into a depth texture (PICA shadow mode)
 };
 
 extern Context G;

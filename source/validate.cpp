@@ -43,6 +43,13 @@ static void applyDepthTest() {
 }
 
 static void applyDepthMap() {
+    if (G.shadowPass) {
+        // shadow maps keep the nearest depth: GL window depth (near = 0), never the W-buffer
+        float offset = G.polygonOffsetFill ? (G.polyUnits + 4.0f * G.polyFactor) / 16777215.0f : 0.0f;
+        C3D_DepthMap(true, G.depthFar - G.depthNear, G.depthFar + offset);
+        G.wBufferActive = false;
+        return;
+    }
     bool user = G.program && G.program->linked;
     float n = G.depthNear, f = G.depthFar;
     bool w = false;
@@ -375,6 +382,17 @@ static ColorMaterialMode colorMaterialMode() {
 }
 
 static void applyTexEnv() {
+    if (G.shadowPass) {
+        // shadow pass: green = 0 -> only the depth is written (the intensity byte keeps the clear 255)
+        for (int i = 0; i < 6; i++) {
+            C3D_TexEnv* env = C3D_GetTexEnv(i);
+            C3D_TexEnvInit(env);
+            if (i == 0) { C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT); C3D_TexEnvColor(env, 0); }
+        }
+        invalidateTevCache();
+        g_usedUnits = 0;
+        return;
+    }
     TevProgram prog;
     uint8_t units = usedTextureUnits();
     bool custom = (G.program && G.program->linked) || G.texCombiners;
@@ -450,11 +468,23 @@ static void applyTexEnv() {
     applyProcTex(procTexActive());
 }
 
+// Unit 0 samples a depth texture with comparison (GL_TEXTURE_COMPARE_MODE, GLSL shadow2D).
+static bool shadowSampling(const TextureObj* t) {
+    if (const glsl::CtrFs* fs = glslFs()) return fs->units[0].kind == glsl::UNIT_SHADOW;
+    return t->depthTex && t->compareMode != GL_NONE;
+}
+
 static void applyTextures() {
     for (int u = 0; u < 3; u++) {
         if (g_usedUnits & (1 << u)) {
             TextureObj* t = unitTexture(u);
             textureApplyParams(t);
+            if (u == 0 && shadowSampling(t)) {
+                // shadow lookup: texcoord0 (s, t) without division, reference depth = texcoord0w
+                t->tex.param &= ~GPU_TEXTURE_MODE(7);
+                t->tex.param |= GPU_TEXTURE_MODE(GPU_TEX_SHADOW_2D) | GPU_TEXTURE_SHADOW_PARAM;
+                C3D_TexShadowParams(false, 0.0f);
+            }
             C3D_TexBind(u, &t->tex);
         } else {
             C3D_TexBind(u, &G.dummyTex);

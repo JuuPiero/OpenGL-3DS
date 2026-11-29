@@ -114,6 +114,14 @@ void applyFramebuffer() {
         G.winW = G.fbH / G.fbScale;
         G.winH = G.fbW / G.fbScale;
     }
+    // shadow map pass: a framebuffer whose only attachment is a depth texture
+    bool shadow = G.drawFbo && G.drawFbo->fbValid && G.drawFbo->depthTex && !G.drawFbo->color && !G.drawFbo->colorRb;
+    if (shadow != G.shadowPass) {
+        G.shadowPass = shadow;
+        C3D_FragOpMode(shadow ? GPU_FRAGOPMODE_SHADOW : GPU_FRAGOPMODE_GL);
+        if (shadow) C3D_FragOpShadow(1.0f, 0.0f);
+        G.dirty |= D_TEXENV | D_ALPHATEST;
+    }
     // viewport / clip fix depend on the target; textures may have been rendered to
     G.dirty = (G.dirty & ~D_FRAMEBUFFER) | D_VIEWPORT | D_MATRICES | D_TEXTURES | D_DEPTHMAP;
 }
