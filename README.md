@@ -284,7 +284,16 @@ thái được **gộp thành một lệnh vẽ**.
   tile theo Morton 8×8 trên CPU. `glCompressedTexImage2D`: ETC1 chuẩn và các định dạng gốc của PICA.
 - **Depth texture / shadow map**: `GL_DEPTH_COMPONENT` gắn vào `GL_DEPTH_ATTACHMENT` của một FBO không
   có color attachment → pass shadow của PICA; lấy mẫu bằng `GL_TEXTURE_COMPARE_MODE` (pipeline cố định)
-  hoặc `sampler2DShadow` / `shadow2D` (GLSL).
+  hoặc `sampler2DShadow` / `shadow2D` (GLSL). Đèn spot: `GL_TEXTURE_SHADOW_PERSPECTIVE_3DS` (PICA chia s, t
+  cho texcoord0w theo từng pixel) — pass shadow của một phép chiếu phối cảnh tự lưu độ sâu tuyến tính
+  w / zFar; `GL_TEXTURE_SHADOW_BIAS_3DS` trừ vào độ sâu so sánh.
+- **Bump / normal map và bóng trong fragment lighting** (`GL_3DS_lighting_maps`): `glLightingBumpMap3DS`
+  (normal map hoặc tangent map trên unit 0..2; khung tiếp tuyến lấy từ quaternion pháp tuyến của vertex
+  shader — shader cố định chỉ quay +Z theo pháp tuyến, nên normal map tiếp tuyến cần shader riêng xuất
+  quaternion đầy đủ, xem ThreeDS), `glLightingShadow3DS` + `glLightShadow3DS` (đèn được làm tối theo
+  shadow map của unit 0, ambient giữ nguyên). Đã kiểm tra bump mapping qua ví dụ `normal_map` của
+  ThreeDS; phần bóng chưa kiểm tra được (xem Giới hạn).
+- Với `GL_TEXTURE_COMBINERS_3DS` / program, unit 0 lấy cube map khi `GL_TEXTURE_CUBE_MAP` đang bật.
 - **Texgen**: `glTexGen*` (`GL_OBJECT_LINEAR`, `GL_EYE_LINEAR`, `GL_SPHERE_MAP`, `GL_REFLECTION_MAP`,
   `GL_NORMAL_MAP`), `GL_TEXTURE_GEN_S/T/R/Q`, `glTexGeniOES` + `GL_TEXTURE_GEN_STR_OES`.
 
@@ -325,6 +334,7 @@ cũ được giữ khi gắn) hoặc **renderbuffer màu**; renderbuffer depth /
 | `GL_3DS_procedural_texture` | Unit 3 (texture thủ tục, không tốn bộ nhớ): `glEnable(GL_PROCEDURAL_TEXTURE_3DS)`, `glProcTexParameteri3DS` (bộ toạ độ, clamp / pulse / mirrored repeat, hàm U, V, U+V, √(U²+V²), min, max..., shift, filter), `glProcTexNoise3DS`, `glProcTexLut3DS` (bảng noise / RGB / alpha, 129 giá trị), `glProcTexColorTable3DS` (tối đa 256 màu). |
 | `GL_3DS_compressed_texture_native` | ETC1 / ETC1A4 và các định dạng không nén ở bố cục tile của PICA (`glCompressedTexImage2D`). |
 | `GL_3DS_lighting_luts` | `glLightLut3DS` (bảng spot / suy giảm tùy ý), `glMaterialLut3DS` (bảng specular tùy ý, toon). |
+| `GL_3DS_lighting_maps` | `glLightingBumpMap3DS(GL_NORMAL_MAP / GL_TANGENT_MAP_3DS / GL_NONE, unit, reconstructZ)`: bump mapping của fragment lighting; `glLightingShadow3DS(flags, unit)` + `glLightShadow3DS(light, on)`: bóng làm tối đèn (primary / secondary / alpha / invert); tham số texture `GL_TEXTURE_SHADOW_PERSPECTIVE_3DS`, `GL_TEXTURE_SHADOW_BIAS_3DS`. Unit bump / bóng được lấy mẫu kể cả khi không tầng combiner nào nêu tên (chỉ với combiner / program). |
 | `GL_OES_compressed_ETC1_RGB8_texture`, `GL_OES_element_index_uint`, `GL_OES_mapbuffer`, `GL_OES_texture_cube_map`, `GL_ARB_framebuffer_object` (một phần), `GL_ARB_depth_texture` / `GL_ARB_shadow` (unit 0) | như tên. |
 | Khác | ARB_multitexture, ARB_vertex_buffer_object, ARB_texture_env_combine / add / dot3 / crossbar, texture_mirrored_repeat, texture_border_clamp, EXT_blend_color / minmax / subtract / func_separate, EXT_stencil_wrap, EXT_stencil_two_side (dạng GL 2.0), SGIS_generate_mipmap, ARB_point_sprite. |
 
@@ -343,9 +353,11 @@ Những thứ phần cứng không có và không mô phỏng được:
   có mô phỏng nhiều lượt cho unit thứ 4 trở đi — dùng combiner hoặc tự vẽ nhiều lượt).
 - **Độ chính xác**: vertex shader float24, combiner 8 bit (mọi giá trị trung gian kẹp 0..1), depth 24 bit.
 - **Cube map, shadow map, chiếu phối cảnh của texture** chỉ trên unit 0. Shadow map: toạ độ (s, t) không
-  chia cho q (đúng cho đèn hướng / phép chiếu trực giao; với đèn spot hãy chia trong vertex shader),
-  chỉ phép so sánh `GL_LEQUAL`. Shadow map **chưa kiểm tra được**: bản Citra Vulkan dùng để thử để lại
-  shadow map ở độ sâu gần nhất (mọi thứ bị che); cần kiểm tra trên máy thật.
+  chia cho q trừ khi bật `GL_TEXTURE_SHADOW_PERSPECTIVE_3DS` (khi đó chia cho texcoord0w = độ sâu tham
+  chiếu, dùng độ sâu tuyến tính), chỉ phép so sánh `GL_LEQUAL`. Shadow map **chưa kiểm tra được**: Citra
+  Vulkan chỉ mô phỏng chế độ shadow của PICA khi có `VK_EXT_fragment_shader_interlock` (GPU NVIDIA của
+  máy thử bị Citra đưa vào danh sách đen, GPU AMD không có; renderer OpenGL / phần mềm không chạy với bản
+  SDL này): shadow map giữ nguyên một giá trị, mọi thứ bị coi là trong bóng. Cần kiểm tra trên máy thật.
 - **Một clip plane** phần cứng (các plane khác bị bỏ qua).
 - Texture NPOT được resample (hơi mờ), `glTexSubImage` trên texture NPOT là gần đúng.
 - `GL_COLOR_MATERIAL` DIFFUSE / AMBIENT: ambient của đèn điểm có suy giảm được tính không suy giảm.
@@ -417,8 +429,9 @@ Mỗi thư mục trong `examples/` build ra một `.3dsx`; ảnh chụp từ Cit
 
 ## Việc còn lại
 
-- Kiểm tra trên máy 3DS thật (mọi kết quả hiện tại là trên Citra), đặc biệt shadow map.
-- Shadow map với đèn spot (chia phối cảnh theo từng pixel của PICA, độ sâu tuyến tính).
+- Kiểm tra trên máy 3DS thật (mọi kết quả hiện tại là trên Citra), đặc biệt shadow map (cả đèn spot với
+  `GL_TEXTURE_SHADOW_PERSPECTIVE_3DS` và bóng trong fragment lighting).
+- Ví dụ riêng cho `GL_3DS_lighting_maps` trong Opengl3DS (hiện được kiểm tra qua ThreeDS).
 - Mô phỏng nhiều lượt cho hơn 3 unit texture; nhiều clip plane (cắt trên CPU).
 - GLSL: vòng lặp phần cứng (`loop` của PICA) cho vòng lặp lớn, `if` bằng lệnh nhảy cho nhánh dài,
   hướng dẫn hiệu năng chi tiết; fragment lighting đầy đủ trong GLSL đã có nhưng chưa có ví dụ.

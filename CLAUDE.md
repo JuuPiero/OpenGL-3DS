@@ -13,7 +13,7 @@ from C, C++ and Rust FFI (GoatEngine).
 
 ## Layout
 ```
-include/GL/gl.h, glext.h, include/gl3ds.h   public C API (226 entry points; all defined: check with nm)
+include/GL/gl.h, glext.h, include/gl3ds.h   public C API (every declaration defined: check with nm)
 source/core/        pure, host-testable code (no 3DS headers):
   pica.h              PICA enum values (static_asserted against libctru in source/checks.cpp)
   mat4.*              GL column-major matrices, picaClipFix, projection analysis (near/far)
@@ -206,9 +206,28 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
   lit = stored >= ref ? intensity : 0. The library uses orthographic mode, a non-reversed depth map in
   the shadow pass and green = 0. The portable Citra Vulkan build here leaves the map at depth ~0; its
   software renderer is unavailable (SDL without rendering) — unverified, flag it in any report.
+  Root cause found later: this Citra emulates PICA shadow rendering in Vulkan only with
+  VK_EXT_fragment_shader_interlock (blacklisted on the NVIDIA driver, absent on the AMD iGPU); a
+  depth texture written by a shadow pass reads back as one uniform value. `physical_device = 1` in the
+  portable config's `[Renderer]` selects the AMD device (useful when the NVIDIA one fails with
+  vk::OutOfDeviceMemoryError); OpenGL / software renderers do not start with this SDL build.
 - `GL_LIGHT_MODEL_LOCAL_VIEWER` default is now GL's (infinite viewer); ThreeDS requests the local
   viewer. Light / material colors above 1 divide the env colors by 2 / 4 and scale the last lighting
   stage (TevInput::lightScale).
+- GL_3DS_lighting_maps (lighting.cpp): bump mode / unit / z reconstruction and shadow mode / unit are
+  LightEnv state uploaded with keys (`pl.bumpKey`, `pl.shadowKey`), per-light shadow enable in the
+  light loop. In combiner / program mode `usedTextureUnits()` adds the bump and shadow units while
+  lighting is active (they feed the lighting unit, no combiner names them); FF mode does not (the
+  texenv stages would modulate by them). citro3d `C3D_LightEnvBumpNormalZ(true)` = z from the map.
+  Bump mapping verified through ThreeDS (picasso shader with full tangent-frame quaternions); the FF
+  shaders' quaternion (180 degrees about the +Z / normal bisector) has no uv-aligned tangent.
+- Perspective shadow pass: in W-buffer mode the PICA computes depth = z * scale + **w * offset** (the
+  offset is multiplied by w per pixel, see Citra's rasterizer): scale 0, offset 1 / zFar stores linear
+  w / zFar, matching `GL_TEXTURE_SHADOW_PERSPECTIVE_3DS` lookups with r = w / zFar. The same rule means
+  the W-buffer is wrong for modelviews whose w is not 1 (projective matrices) and the polygon offset
+  in W mode scales with w.
+- Combiner mode unit 0: `unitTexture(0)` returns the cube map while `GL_TEXTURE_CUBE_MAP` is enabled
+  (then, as before, when no complete 2D texture is bound).
 
 ## Gotchas found in v2
 - Local function declarations inside `extern "C"` blocks get C linkage: declare internal helpers in
