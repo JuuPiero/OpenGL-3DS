@@ -173,6 +173,24 @@ static bool loadContainer(ProgramObj* p, const void* data, uint32_t size) {
     return true;
 }
 
+// Baked programs (gl3dsRegisterBakedPrograms): looked up by the hashes of the GLSL sources.
+struct BakedTable { const gl3dsBakedProgram* p; int n; };
+static BakedTable g_baked[32];
+static int g_bakedTables = 0;
+static uint32_t sourceHash(const char* s, uint32_t n) {
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 16777619u;
+    return h;
+}
+static const gl3dsBakedProgram* findBaked(uint32_t vs, uint32_t fs, bool anyVs, bool anyFs) {
+    for (int t = 0; t < g_bakedTables; t++)
+        for (int i = 0; i < g_baked[t].n; i++) {
+            const gl3dsBakedProgram& b = g_baked[t].p[i];
+            if ((anyVs || b.vsHash == vs) && (anyFs || b.fsHash == fs)) return &b;
+        }
+    return nullptr;
+}
+
 // "name", "name[i]", "s.field", "arr[i].field": entry * 256 + element, or -1.
 static int glslFindUniform(const glsl::CtrHeader* h, const char* name) {
     const glsl::CtrUniform* U = ctrUniforms(h);
@@ -508,6 +526,13 @@ void glCompileShader(GLuint shader) {
     ShaderObj* s = G.shaders.get(shader);
     if (!s) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     if (!s->source) return;  // a binary shader is already "compiled"
+    // a source baked at build time: nothing to compile
+    uint32_t h = sourceHash(s->source, s->sourceLen);
+    if (s->type != GL_GEOMETRY_SHADER && (s->type == GL_VERTEX_SHADER ? findBaked(h, 0, false, true) : findBaked(0, h, true, false))) {
+        s->compiled = true;
+        setShaderLogConst(s, "");
+        return;
+    }
     if (s->type == GL_GEOMETRY_SHADER) {
         s->compiled = false;
         setShaderLogConst(s, "GLSL geometry shaders are not supported: use a picasso binary (GL_SHADER_BINARY_PICA_3DS)");
@@ -637,6 +662,16 @@ void glLinkProgram(GLuint program) {
         return;
     }
     if (p->vs && p->vs->source) {
+        // a pair baked at build time loads its container
+        uint32_t hv = sourceHash(p->vs->source, p->vs->sourceLen);
+        bool hasFs = p->fs && p->fs->source;
+        uint32_t hf = hasFs ? sourceHash(p->fs->source, p->fs->sourceLen) : 0;
+        if (const gl3dsBakedProgram* b = findBaked(hv, hf, false, !hasFs)) {
+            if (!loadContainer(p, b->data, b->size)) return;
+            setProgramLogConst(p, "");
+            programLinked(p);
+            return;
+        }
 #ifndef GL3DS_NO_GLSL_COMPILER
         if (!p->vs->compiled) { setProgramLogConst(p, "the vertex shader is not compiled"); return; }
         if (p->fs && !p->fs->compiled) { setProgramLogConst(p, "the fragment shader is not compiled"); return; }
@@ -873,4 +908,16 @@ extern "C" void gl3dsProgramGeometryStride(GLuint program, GLint stride) {
     if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     if (stride < 0 || stride > 16) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     p->gsStride = stride;  // applied by the next glLinkProgram
+}
+
+extern "C" void gl3dsRegisterBakedPrograms(const gl3dsBakedProgram* programs, int count) {
+    if (!programs || count <= 0 || g_bakedTables >= 32) return;
+    g_baked[g_bakedTables].p = programs;
+    g_baked[g_bakedTables].n = count;
+    g_bakedTables++;
+}
+
+extern "C" unsigned gl3dsGlslHash(const char* source, int length) {
+    if (!source) return 0;
+    return sourceHash(source, length < 0 ? (uint32_t)strlen(source) : (uint32_t)length);
 }

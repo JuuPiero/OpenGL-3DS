@@ -107,6 +107,20 @@ typedef struct gl3dsStats {
 
 void gl3dsGetStats(gl3dsStats* stats);
 
+/* GLSL programs baked at build time from source files (glsl2pica --bake out.c a.vert a.frag ...):
+ * the generated C file registers its table from a constructor. glCompileShader of a registered
+ * source does not run the compiler, and glLinkProgram of a registered vertex + fragment pair loads
+ * the baked program container: GLSL given as text at run time (three.js style) costs nothing
+ * when it was baked, and works with libopengl3ds_noglsl.a. Unbaked sources fall back to the
+ * runtime compiler (when linked). Hash: FNV-1a 32 of the exact source bytes. */
+typedef struct gl3dsBakedProgram {
+    unsigned vsHash, fsHash;    /* gl3dsGlslHash of the vertex / fragment sources */
+    const void* data;           /* program container (GL_PROGRAM_BINARY_GLSL_PICA_3DS) */
+    unsigned size;
+} gl3dsBakedProgram;
+void gl3dsRegisterBakedPrograms(const gl3dsBakedProgram* programs, int count);
+unsigned gl3dsGlslHash(const char* source, int length);
+
 #ifdef __cplusplus
 }
 #endif
