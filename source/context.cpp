@@ -153,6 +153,34 @@ void gpuFlushAndWait() {
     G.dirty |= D_FRAMEBUFFER;
 }
 
+// Synchronous GX transfers (VRAM read-back): everything recorded is submitted and the frame
+// ended; C3D_Sync* then wait for the GPU and run the transfer at once; gpuEndSync() begins a
+// new frame (same bookkeeping as gpuFlushAndWait).
+static bool g_syncInFrame = false, g_syncUsed[3];
+void gpuBeginSync() {
+    flushImmediate();
+    g_syncInFrame = G.inFrame;
+    if (!G.inFrame) return;
+    for (int i = 0; i < 3; i++) {
+        g_syncUsed[i] = G.screens[i] && G.screens[i]->used;
+        if (G.screens[i]) G.screens[i]->used = false;
+    }
+    C3D_FrameEnd(0);
+}
+void gpuEndSync() {
+    if (!g_syncInFrame) return;
+    C3D_FrameBegin(0);
+    for (int i = 0; i < 3; i++)
+        if (G.screens[i]) G.screens[i]->used = g_syncUsed[i];
+    G.completed = G.stamp;
+    G.stamp++;
+    processFrees();
+    G.ringUsed = 0;
+    G.queueEntries = 0;
+    G.frameFlushes++;
+    G.dirty |= D_FRAMEBUFFER;
+}
+
 uint8_t* ringAlloc(uint32_t bytes, uint32_t align) {
     uint32_t off = (G.ringUsed + align - 1) & ~(align - 1);
     if (off + bytes > G.ringSize) {
@@ -185,6 +213,13 @@ static void initDefaults() {
     for (int u = 0; u < 3; u++) {
         textureInitDefaults(&G.defaultTex[u], 0);
         G.bound2D[u] = &G.defaultTex[u];
+        textureInitDefaults(&G.defaultCube[u], 0);
+        G.defaultCube[u].target = GL_TEXTURE_CUBE_MAP;
+        G.defaultCube[u].isCube = true;
+        G.boundCube[u] = &G.defaultCube[u];
+        textureInitDefaults(&G.default1D[u], 0);
+        G.default1D[u].target = GL_TEXTURE_1D;
+        G.bound1D[u] = &G.default1D[u];
     }
     // light 0 is white by default
     for (int c = 0; c < 4; c++) {
@@ -443,6 +478,20 @@ static void setCap(GLenum cap, bool on) {
                 markDirty(D_TEXTURES | D_TEXENV);
             }
             return;
+        case GL_TEXTURE_CUBE_MAP:
+            if (G.textureCube[G.activeTexture] != on) { G.textureCube[G.activeTexture] = on; markDirty(D_TEXTURES | D_TEXENV | D_PROGRAM | D_MATRICES); }
+            return;
+        case GL_TEXTURE_1D:
+            if (G.texture1D[G.activeTexture] != on) { G.texture1D[G.activeTexture] = on; markDirty(D_TEXTURES | D_TEXENV); }
+            return;
+        case GL_TEXTURE_GEN_S: case GL_TEXTURE_GEN_T: case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q:
+            G.texGen[G.activeTexture].enabled[cap - GL_TEXTURE_GEN_S] = on;
+            markDirty(D_PROGRAM | D_MATRICES);
+            return;
+        case GL_TEXTURE_GEN_STR_OES:
+            for (int c = 0; c < 3; c++) G.texGen[G.activeTexture].enabled[c] = on;
+            markDirty(D_PROGRAM | D_MATRICES);
+            return;
         case GL_TEXTURE_COMBINERS_3DS:
             if (G.texCombiners != on) { G.texCombiners = on; markDirty(D_TEXENV | D_TEXTURES); }
             return;
@@ -484,6 +533,11 @@ GLboolean glIsEnabled(GLenum cap) {
         case GL_POLYGON_OFFSET_FILL: return G.polygonOffsetFill;
         case GL_TEXTURE_2D: return G.texture2D[G.activeTexture];
         case GL_TEXTURE_COMBINERS_3DS: return G.texCombiners;
+        case GL_TEXTURE_CUBE_MAP: return G.textureCube[G.activeTexture];
+        case GL_TEXTURE_1D: return G.texture1D[G.activeTexture];
+        case GL_TEXTURE_GEN_S: case GL_TEXTURE_GEN_T: case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q:
+            return G.texGen[G.activeTexture].enabled[cap - GL_TEXTURE_GEN_S];
+        case GL_TEXTURE_GEN_STR_OES: return G.texGen[G.activeTexture].enabled[0];
         case GL_LINE_STIPPLE: return G.lineStipple;
         case GL_POINT_SPRITE: return G.pointSprite;
         case GL_POLYGON_OFFSET_LINE: return G.polygonOffsetLine;
@@ -569,6 +623,9 @@ static int getValues(GLenum pname, float* f, bool* isInt) {
         case GL_ACTIVE_TEXTURE: return one((float)(GL_TEXTURE0 + G.activeTexture));
         case GL_CLIENT_ACTIVE_TEXTURE: return one((float)(GL_TEXTURE0 + G.clientActiveTexture));
         case GL_TEXTURE_BINDING_2D: return one((float)G.bound2D[G.activeTexture]->name);
+        case GL_TEXTURE_BINDING_CUBE_MAP: return one((float)G.boundCube[G.activeTexture]->name);
+        case GL_TEXTURE_BINDING_1D: return one((float)G.bound1D[G.activeTexture]->name);
+        case GL_MAX_CUBE_MAP_TEXTURE_SIZE: return one(1024);
         case GL_ARRAY_BUFFER_BINDING: return one(G.arrayBuffer ? (float)G.arrayBuffer->name : 0.0f);
         case GL_ELEMENT_ARRAY_BUFFER_BINDING: return one(G.elementBuffer ? (float)G.elementBuffer->name : 0.0f);
         case GL_CURRENT_PROGRAM: return one(G.program ? (float)G.program->name : 0.0f);

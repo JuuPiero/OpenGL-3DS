@@ -88,6 +88,16 @@ struct TextureObj {
     bool generateMipmap = false;
     uint32_t useStamp = 0;
     int fboRefs = 0;
+    // cube maps (PICA texture unit 0 only): six faces, tex.cube points at cubeData
+    bool isCube = false;
+    C3D_TexCube cubeData;
+    uint8_t facesDefined = 0;
+    // GL_TEXTURE_MIN_LOD / MAX_LOD (integer levels on the PICA)
+    float minLod = -1000.0f, maxLod = 1000.0f;
+    // depth textures / shadow comparison
+    GLenum compareMode = GL_NONE, compareFunc = GL_LEQUAL;
+    bool depthTex = false;
+    bool npot = false;              // stored resampled to a power of two
 };
 
 struct ShaderObj {
@@ -155,6 +165,7 @@ struct FramebufferObj {
     TextureObj* color = nullptr;
     int colorLevel = 0;
     RenderbufferObj* depth = nullptr;
+    TextureObj* depthTex = nullptr;   // depth texture (shadow map) attachment
     C3D_FrameBuf fb;
     bool fbValid = false;
 };
@@ -356,6 +367,16 @@ struct Context {
     int activeTexture = 0, clientActiveTexture = 0;
     TextureObj* bound2D[3] = {nullptr, nullptr, nullptr};
     TextureObj defaultTex[3];            // texture object 0 per unit
+    TextureObj* boundCube[3] = {nullptr, nullptr, nullptr};
+    TextureObj* bound1D[3] = {nullptr, nullptr, nullptr};
+    TextureObj defaultCube[3], default1D[3];
+    bool textureCube[3] = {false, false, false}, texture1D[3] = {false, false, false};
+    struct TexGen {
+        bool enabled[4] = {false, false, false, false};   // s, t, r, q
+        GLenum mode[4] = {GL_EYE_LINEAR, GL_EYE_LINEAR, GL_EYE_LINEAR, GL_EYE_LINEAR};
+        float objPlane[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+        float eyePlane[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+    } texGen[3];
     TexEnvState texEnv[3];
     CombinerState combiners;
 
@@ -418,6 +439,8 @@ void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void markDirty(uint32_t bits);         // also flushes a pending immediate-mode batch
 void ensureFrame();                    // begins the frame / binds the target if needed
 void gpuFlushAndWait();                // submits recorded work and waits (mid-frame)
+void gpuBeginSync();                   // ends the recorded work (C3D_Sync* transfers may follow)
+void gpuEndSync();                     // resumes the frame after gpuBeginSync
 void deferFree(void* p, bool vram);
 void processFrees();
 uint8_t* ringAlloc(uint32_t bytes, uint32_t align = 8);  // may flush the GPU; null if too big
@@ -439,11 +462,14 @@ TextureObj* currentTexture(GLenum target);
 void textureApplyParams(TextureObj* t);
 bool textureComplete(const TextureObj* t);
 bool textureMakeVram(TextureObj* t);
+void textureMipmapVram(TextureObj* t);   // framebuffer.cpp
 void textureInitDefaults(TextureObj* t, GLuint name);
 
 // lighting / fog (lighting.cpp, fog.cpp)
 bool lightingActive();
 TextureObj* unitTexture(int u);
+TextureObj* ffUnitTexture(int u);
+bool texGenActive();
 void uploadLighting();
 void uploadFog();
 

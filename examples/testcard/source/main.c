@@ -9,8 +9,8 @@
 // Top row 1 (formats, GL_REPLACE): RGBA8, RGB8, RGB565 (packed), RGBA4 (packed),
 //   RGB5_A1 (packed), LUMINANCE_ALPHA, LUMINANCE, ALPHA
 // Top row 2 (formats): LUMINANCE4_ALPHA4, LUMINANCE4, ALPHA4, ETC1 (OES), 2x2 texture
-//   (padded to 8x8 by replication), RGBA4 converted from RGBA data, NPOT rejected (green cell
-//   = GL_INVALID_VALUE reported), glGetError after all the setup (green = no error)
+//   (padded to 8x8 by replication), RGBA4 converted from RGBA data, NPOT accepted (green cell
+//   = no error: stored resampled), glGetError after all the setup (green = no error)
 // Top row 3 (texture environment, vertex color yellow): REPLACE, MODULATE, DECAL,
 //   BLEND (env color magenta), ADD, COMBINE INTERPOLATE(texture, cyan, primary alpha),
 //   COMBINE SUBTRACT (texture - primary), COMBINE DOT3_RGB(texture, constant)
@@ -135,11 +135,11 @@ static void setup(void) {
     glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 32, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, big);
     errorsAfterSetup = glGetError();
-    // NPOT must be rejected
+    // NPOT (12x12) is accepted (stored resampled to 16x16)
     glGenTextures(1, &tex[18]);
     glBindTexture(GL_TEXTURE_2D, tex[18]);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 12, 12, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    npotRejected = glGetError() == GL_INVALID_VALUE;
+    npotRejected = glGetError() == GL_NO_ERROR;  /* green = accepted */
 }
 
 static float cw, ch;  // cell size of the current screen

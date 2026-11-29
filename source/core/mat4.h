@@ -28,6 +28,7 @@ bool mat4NormalMatrix(const Mat4& mv, float rows[3][4]);
 void mat4MulVec4(const Mat4& a, const float in[4], float out[4]);
 // Direction transform by the upper 3x3.
 void mat4MulDir3(const Mat4& a, const float in[3], float out[3]);
+bool mat4Invert(const Mat4& a, Mat4& out);
 
 // Clip-space fix applied after the GL projection for the PICA200:
 //   z' = 0.5 z - 0.5 w  (GL clip z in [-w, w] -> PICA's [-w, 0], near = -w),

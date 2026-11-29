@@ -151,7 +151,54 @@ GLAPI void GLAPIENTRY glGetVertexAttribiv(GLuint index, GLenum pname, GLint* par
 #define GL_FRAMEBUFFER_UNSUPPORTED        0x8CDD
 #define GL_MAX_RENDERBUFFER_SIZE          0x84E8
 #define GL_TEXTURE_CUBE_MAP               0x8513
+#define GL_TEXTURE_BINDING_CUBE_MAP       0x8514
 #define GL_TEXTURE_CUBE_MAP_POSITIVE_X    0x8515
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_X    0x8516
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Y    0x8517
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Y    0x8518
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Z    0x8519
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Z    0x851A
+#define GL_MAX_CUBE_MAP_TEXTURE_SIZE      0x851C
+#define GL_TEXTURE_WRAP_R                 0x8072
+/* texture coordinate generation (GL 1.x, OES_texture_cube_map) */
+#define GL_S                              0x2000
+#define GL_T                              0x2001
+#define GL_R                              0x2002
+#define GL_Q                              0x2003
+#define GL_TEXTURE_GEN_MODE               0x2500
+#define GL_OBJECT_PLANE                   0x2501
+#define GL_EYE_PLANE                      0x2502
+#define GL_EYE_LINEAR                     0x2400
+#define GL_OBJECT_LINEAR                  0x2401
+#define GL_SPHERE_MAP                     0x2402
+#define GL_NORMAL_MAP                     0x8511
+#define GL_REFLECTION_MAP                 0x8512
+#define GL_TEXTURE_GEN_S                  0x0C60
+#define GL_TEXTURE_GEN_T                  0x0C61
+#define GL_TEXTURE_GEN_R                  0x0C62
+#define GL_TEXTURE_GEN_Q                  0x0C63
+#define GL_TEXTURE_GEN_STR_OES            0x8D60
+#define GL_TEXTURE_GEN_MODE_OES           GL_TEXTURE_GEN_MODE
+#define GL_NORMAL_MAP_OES                 GL_NORMAL_MAP
+#define GL_REFLECTION_MAP_OES             GL_REFLECTION_MAP
+/* 1D textures (stored as N x 8 PICA textures) */
+#define GL_TEXTURE_1D                     0x0DE0
+#define GL_TEXTURE_BINDING_1D             0x8068
+/* depth textures and shadow comparison (ARB_depth_texture / ARB_shadow) */
+#define GL_TEXTURE_COMPARE_MODE           0x884C
+#define GL_TEXTURE_COMPARE_FUNC           0x884D
+#define GL_COMPARE_R_TO_TEXTURE           0x884E
+#define GL_COMPARE_REF_TO_TEXTURE         0x884E
+#define GL_DEPTH_TEXTURE_MODE             0x884B
+
+GLAPI void GLAPIENTRY glTexImage1D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLint border, GLenum format, GLenum type, const GLvoid* pixels);
+GLAPI void GLAPIENTRY glTexSubImage1D(GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const GLvoid* pixels);
+GLAPI void GLAPIENTRY glTexGeni(GLenum coord, GLenum pname, GLint param);
+GLAPI void GLAPIENTRY glTexGenf(GLenum coord, GLenum pname, GLfloat param);
+GLAPI void GLAPIENTRY glTexGenfv(GLenum coord, GLenum pname, const GLfloat* params);
+GLAPI void GLAPIENTRY glTexGeniv(GLenum coord, GLenum pname, const GLint* params);
+GLAPI void GLAPIENTRY glTexGeniOES(GLenum coord, GLenum pname, GLint param);
+GLAPI void GLAPIENTRY glTexGenfvOES(GLenum coord, GLenum pname, const GLfloat* params);
 
 GLAPI void GLAPIENTRY glGenFramebuffers(GLsizei n, GLuint* framebuffers);
 GLAPI void GLAPIENTRY glDeleteFramebuffers(GLsizei n, const GLuint* framebuffers);

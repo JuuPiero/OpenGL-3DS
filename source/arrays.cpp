@@ -81,7 +81,7 @@ static void submitDraw(const DrawSetup& s) {
     // textures read by this draw
     extern uint8_t g_usedUnits;
     for (int u = 0; u < 3; u++)
-        if (g_usedUnits & (1 << u)) G.bound2D[u]->useStamp = G.stamp;
+        if (g_usedUnits & (1 << u)) { TextureObj* t = unitTexture(u); if (t) t->useStamp = G.stamp; }
 }
 
 // Element conversion while copying into the ring.
@@ -387,7 +387,8 @@ void drawImmediateBatch(uint8_t* base, uint32_t count, uint16_t stride, uint8_t 
         else if (r == ATTR_NORMAL) {
             if (layout & 1) { a.fixed = false; a.fmt = GPU_FLOAT; a.comps = 3; a.pa = pa + offset; offset += 12; }
         } else if (layout & (2 << (r - ATTR_TC0))) {
-            a.fixed = false; a.fmt = GPU_FLOAT; a.comps = 2; a.pa = pa + offset; offset += 8;
+            int n = r == ATTR_TC0 ? 3 : 2;
+            a.fixed = false; a.fmt = GPU_FLOAT; a.comps = (u8)n; a.pa = pa + offset; offset += 4 * n;
         }
     }
     ds.colorScale = 1.0f / 255.0f;

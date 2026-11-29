@@ -245,3 +245,37 @@ void etc1ToPica(const uint8_t* src, int width, int height, uint8_t* dst) {
 }
 
 }  // namespace gl3ds
+
+namespace gl3ds {
+
+void clientToRGBA8(const PixelSource& src, uint8_t* out) {
+    const int srcPix = clientPixelSize(src.format, src.type);
+    for (int y = 0; y < src.height; y++) {
+        const uint8_t* row = src.data + (size_t)y * src.rowBytes;
+        for (int x = 0; x < src.width; x++) decodeClient(src.format, src.type, row + x * srcPix, out + ((size_t)y * src.width + x) * 4);
+    }
+}
+
+void resampleRGBA8(const uint8_t* src, int w, int h, uint8_t* dst, int dw, int dh) {
+    // bilinear, texel centers aligned (GL's normalized coordinates map onto the new grid)
+    for (int y = 0; y < dh; y++) {
+        float fy = (y + 0.5f) * h / dh - 0.5f;
+        if (fy < 0) fy = 0;
+        int y0 = (int)fy, y1 = y0 + 1 < h ? y0 + 1 : h - 1;
+        float ty = fy - y0;
+        for (int x = 0; x < dw; x++) {
+            float fx = (x + 0.5f) * w / dw - 0.5f;
+            if (fx < 0) fx = 0;
+            int x0 = (int)fx, x1 = x0 + 1 < w ? x0 + 1 : w - 1;
+            float tx = fx - x0;
+            for (int c = 0; c < 4; c++) {
+                float a = src[((size_t)y0 * w + x0) * 4 + c], b = src[((size_t)y0 * w + x1) * 4 + c];
+                float d = src[((size_t)y1 * w + x0) * 4 + c], e = src[((size_t)y1 * w + x1) * 4 + c];
+                float v = (a + (b - a) * tx) * (1 - ty) + (d + (e - d) * tx) * ty;
+                dst[((size_t)y * dw + x) * 4 + c] = (uint8_t)(v + 0.5f);
+            }
+        }
+    }
+}
+
+}  // namespace gl3ds

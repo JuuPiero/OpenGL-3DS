@@ -121,10 +121,10 @@ void fetch(int k, XV& v) {
         if (C.src.immLayout & 1) { memcpy(n, p, 12); p += 12; }
         for (int u = 0; u < 3; u++)
             if (C.src.immLayout & (2 << u)) {
-                memcpy(v.tc[u], p, 8);
                 v.tc[u][2] = 0;
                 v.tc[u][3] = 1;
-                p += 8;
+                memcpy(v.tc[u], p, u == 0 ? 12 : 8);
+                p += u == 0 ? 12 : 8;
             }
     } else {
         uint32_t i = indexAt(k);
@@ -189,9 +189,10 @@ void emit(const XV& v, const float* tcOverride /* 2 floats or null */) {
     if (C.layout & 1) { memcpy(p, v.nrm, 12); p += 12; }
     for (int u = 0; u < 3; u++)
         if (C.layout & (2 << u)) {
-            if (tcOverride && G.coordReplace[u]) memcpy(p, tcOverride, 8);
-            else memcpy(p, v.tc[u], 8);
-            p += 8;
+            float tc[3] = {v.tc[u][0], v.tc[u][1], v.tc[u][2]};
+            if (tcOverride && G.coordReplace[u]) { tc[0] = tcOverride[0]; tc[1] = tcOverride[1]; tc[2] = 0; }
+            memcpy(p, tc, u == 0 ? 12 : 8);
+            p += u == 0 ? 12 : 8;
         }
     C.outCount++;
 }
@@ -468,7 +469,7 @@ void setup() {
     C.layout = (uint8_t)((C.lit ? 1 : 0) | (C.units << 1));
     C.stride = (uint16_t)(16 + 4 + (C.lit ? 12 : 0));
     for (int u = 0; u < 3; u++)
-        if (C.layout & (2 << u)) C.stride += 8;
+        if (C.layout & (2 << u)) C.stride += u == 0 ? 12 : 8;
     C.out = nullptr;
     C.outCount = C.outCap = 0;
 }

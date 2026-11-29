@@ -389,3 +389,11 @@ void glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint* params) {
 }
 
 }  // extern "C"
+
+namespace gl3ds {
+// glGenerateMipmap of a render-target (VRAM) texture: not available yet.
+void textureMipmapVram(TextureObj* t) {
+    (void)t;
+    GL3DS_ERR(GL_INVALID_OPERATION);
+}
+}  // namespace gl3ds

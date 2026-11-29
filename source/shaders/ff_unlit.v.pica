@@ -4,12 +4,13 @@
 
 .entry unlit_main
 .fvec mvp[4]
-.fvec texmtx0[2], texmtx1[2], texmtx2[2]
+.fvec texmtx0[3], texmtx1[2], texmtx2[2]
 .fvec attrscale
 
 .out outpos position
 .out outclr color
-.out outtc0 texcoord0
+.out outtc0 texcoord0.xy
+.out outtc0w texcoord0w o2.w
 .out outtc1 texcoord1
 .out outtc2 texcoord2
 
@@ -29,6 +30,7 @@
 
 	dp4 outtc0.x, texmtx0[0], intc0
 	dp4 outtc0.y, texmtx0[1], intc0
+	dp4 outtc0.w, texmtx0[2], intc0
 	dp4 outtc1.x, texmtx1[0], intc1
 	dp4 outtc1.y, texmtx1[1], intc1
 	dp4 outtc2.x, texmtx2[0], intc2

@@ -52,8 +52,8 @@ static void emitVertex(float x, float y, float z, float w) {
     }
     for (int u = 0; u < 3; u++) {
         if (im.layout & (2 << u)) {
-            memcpy(p, G.curTexCoord[u], 8);
-            p += 8;
+            memcpy(p, G.curTexCoord[u], u == 0 ? 12 : 8);  // unit 0 keeps r (cube maps)
+            p += u == 0 ? 12 : 8;
         }
     }
     im.count++;
@@ -76,7 +76,7 @@ void glBegin(GLenum mode) {
     layout |= (uint8_t)(usedTextureUnits() << 1);
     uint16_t stride = 16 + 4 + ((layout & 1) ? 12 : 0);
     for (int u = 0; u < 3; u++)
-        if (layout & (2 << u)) stride += 8;
+        if (layout & (2 << u)) stride += u == 0 ? 12 : 8;
     bool merge = im.pending && im.mode == mode && mergeable(mode) && im.layout == layout &&
                  im.base + im.count * im.stride == G.ring + G.ringUsed;
     if (!merge) {

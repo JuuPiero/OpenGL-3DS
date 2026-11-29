@@ -41,6 +41,10 @@ void uploadTiled(void* dst, int dstWidth, int dstHeight, pica::TexFmt fmt, int x
 
 // Decodes a tiled level into linear RGBA8 in GL row order (row 0 = t = 0). Not for ETC formats.
 void decodeTiledToRGBA8(const void* src, int width, int height, pica::TexFmt fmt, uint8_t* out);
+// Client pixels -> linear RGBA8 (GL row order), any supported format / type.
+void clientToRGBA8(const PixelSource& src, uint8_t* out);
+// Bilinear resize of a linear RGBA8 image (non-power-of-two textures are stored resampled).
+void resampleRGBA8(const uint8_t* src, int w, int h, uint8_t* dst, int dw, int dh);
 // Box filter: w x h RGBA8 -> (w/2) x (h/2).
 void downsampleRGBA8(const uint8_t* src, int width, int height, uint8_t* dst);
 

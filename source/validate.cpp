@@ -122,7 +122,7 @@ void uploadFFMatrices() {
         }
     }
     for (int u = 0; u < 3; u++)
-        if (p.uTex[u] >= 0) writeMatRows(p.uTex[u], G.texStack[u][G.texDepth[u]], 2);
+        if (p.uTex[u] >= 0) writeMatRows(p.uTex[u], G.texStack[u][G.texDepth[u]], u == 0 ? 3 : 2);  // unit 0: s, t, r (cube maps)
 }
 
 static void bindProgram() {
@@ -164,8 +164,12 @@ TextureObj* unitTexture(int u) {
         const glsl::CtrUnit& cu = fs->units[u];
         if (!cu.kind || cu.uniform < 0) return nullptr;
         int gl = G.program->samplerUnit[cu.uniform];
-        return G.bound2D[gl < 0 || gl > 2 ? 0 : gl];
+        if (gl < 0 || gl > 2) gl = 0;
+        return cu.kind == glsl::UNIT_CUBE ? G.boundCube[gl] : G.bound2D[gl];
     }
+    bool custom = (G.program && G.program->linked) || G.texCombiners;
+    if (!custom) return ffUnitTexture(u);
+    if (u == 0 && !textureComplete(G.bound2D[0]) && textureComplete(G.boundCube[0])) return G.boundCube[0];
     return G.bound2D[u];
 }
 
@@ -251,10 +255,10 @@ uint8_t usedTextureUnits() {
             }
         }
         for (int u = 0; u < 3; u++)
-            if ((mask & (1 << u)) && !textureComplete(G.bound2D[u])) mask &= ~(1 << u);
+            if ((mask & (1 << u)) && !textureComplete(unitTexture(u))) mask &= ~(1 << u);
     } else {
         for (int u = 0; u < 3; u++)
-            if (G.texture2D[u] && textureComplete(G.bound2D[u])) mask |= 1 << u;
+            if (ffUnitTexture(u)) mask |= 1 << u;
     }
     return mask;
 }
@@ -307,7 +311,7 @@ static void applyTexEnv() {
             if (!(units & (1 << u))) continue;
             TevUnitInput& ui = in.units[in.unitCount++];
             ui.unit = u;
-            ui.baseFormat = G.bound2D[u]->baseFormat;
+            ui.baseFormat = ffUnitTexture(u)->baseFormat;
             ui.env = &G.texEnv[u];
         }
         buildTev(in, &prog);
