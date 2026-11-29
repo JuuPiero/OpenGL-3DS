@@ -508,9 +508,13 @@ void glDisableClientState(GLenum array) {
     a->enabled = false;
 }
 
-void glDrawArrays(GLenum mode, GLint first, GLsizei count) { drawInternal(mode, first, count, 0, nullptr, false, 0, 0); }
+void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
+    if (G.listCompiling) { dlRecordArrays(mode, first, count, 0, nullptr); if (!G.listExecute) return; }
+    drawInternal(mode, first, count, 0, nullptr, false, 0, 0);
+}
 
 void glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid* indices) {
+    if (G.listCompiling) { dlRecordArrays(mode, 0, count, type, indices); if (!G.listExecute) return; }
     drawInternal(mode, 0, count, type, indices, false, 0, 0);
 }
 

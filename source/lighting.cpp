@@ -242,6 +242,12 @@ using namespace gl3ds;
 extern "C" {
 
 void glLightfv(GLenum light, GLenum pname, const GLfloat* p) {
+    if (G.listCompiling) {
+        int n = (pname == GL_SPOT_DIRECTION) ? 3 : (pname == GL_AMBIENT || pname == GL_DIFFUSE || pname == GL_SPECULAR || pname == GL_POSITION) ? 4 : 1;
+        float a[6] = {(float)light, (float)pname, 0, 0, 0, 0};
+        for (int i = 0; i < n; i++) a[2 + i] = p[i];
+        DL_RECORDV(DL_LIGHTFV, a, 6);
+    }
     flushPending();
     int i = lightIndex(light);
     if (i < 0) { GL3DS_ERR(GL_INVALID_ENUM); return; }
@@ -301,6 +307,11 @@ void glGetLightfv(GLenum light, GLenum pname, GLfloat* p) {
 }
 
 void glLightModelfv(GLenum pname, const GLfloat* p) {
+    if (G.listCompiling) {
+        float a[5] = {(float)pname, p[0], 0, 0, 0};
+        if (pname == GL_LIGHT_MODEL_AMBIENT) for (int i = 1; i < 4; i++) a[1 + i] = p[i];
+        DL_RECORDV(DL_LIGHTMODELFV, a, 5);
+    }
     flushPending();
     switch (pname) {
         case GL_LIGHT_MODEL_AMBIENT: memcpy(G.lightModelAmbient, p, 16); break;
@@ -322,6 +333,11 @@ void glLightModeli(GLenum pname, GLint param) { glLightModelf(pname, (float)para
 static void materialSet(GLenum face, GLenum pname, const GLfloat* p);
 
 void glMaterialfv(GLenum face, GLenum pname, const GLfloat* p) {
+    if (G.listCompiling) {
+        float a[6] = {(float)face, (float)pname, p[0], 0, 0, 0};
+        if (pname != GL_SHININESS) for (int i = 1; i < 4; i++) a[2 + i] = p[i];
+        DL_RECORDV(DL_MATERIALFV, a, 6);
+    }
     flushPending();
     if (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     if (face == GL_FRONT || face == GL_FRONT_AND_BACK) materialSet(GL_FRONT, pname, p);
@@ -369,6 +385,7 @@ void glGetMaterialfv(GLenum face, GLenum pname, GLfloat* p) {
 }
 
 void glColorMaterial(GLenum face, GLenum mode) {
+    DL_RECORD(DL_COLORMATERIAL, (float)face, (float)mode);
     flushPending();
     if (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     if (mode != GL_AMBIENT && mode != GL_DIFFUSE && mode != GL_SPECULAR && mode != GL_EMISSION &&

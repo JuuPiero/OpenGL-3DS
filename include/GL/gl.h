@@ -544,6 +544,29 @@ GLAPI void GLAPIENTRY glShadeModel(GLenum mode);
 GLAPI void GLAPIENTRY glLineWidth(GLfloat width);
 GLAPI void GLAPIENTRY glPointSize(GLfloat size);
 GLAPI void GLAPIENTRY glPolygonMode(GLenum face, GLenum mode);
+/* display lists */
+#define GL_COMPILE                        0x1300
+#define GL_COMPILE_AND_EXECUTE            0x1301
+#define GL_LIST_MODE                      0x0B30
+#define GL_LIST_BASE                      0x0B32
+#define GL_LIST_INDEX                     0x0B33
+GLAPI GLuint GLAPIENTRY glGenLists(GLsizei range);
+GLAPI void GLAPIENTRY glDeleteLists(GLuint list, GLsizei range);
+GLAPI GLboolean GLAPIENTRY glIsList(GLuint list);
+GLAPI void GLAPIENTRY glNewList(GLuint list, GLenum mode);
+GLAPI void GLAPIENTRY glEndList(void);
+GLAPI void GLAPIENTRY glCallList(GLuint list);
+GLAPI void GLAPIENTRY glCallLists(GLsizei n, GLenum type, const GLvoid* lists);
+GLAPI void GLAPIENTRY glListBase(GLuint base);
+/* accumulation buffer (emulated: 16-bit per channel in CPU memory, read-back of the color buffer) */
+#define GL_ACCUM                          0x0100
+#define GL_LOAD                           0x0101
+#define GL_RETURN                         0x0102
+#define GL_MULT                           0x0103
+#define GL_ACCUM_BUFFER_BIT               0x00000200
+#define GL_ACCUM_CLEAR_VALUE              0x0B80
+GLAPI void GLAPIENTRY glAccum(GLenum op, GLfloat value);
+GLAPI void GLAPIENTRY glClearAccum(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
 GLAPI void GLAPIENTRY glClipPlane(GLenum plane, const GLdouble* equation);
 GLAPI void GLAPIENTRY glClipPlanef(GLenum plane, const GLfloat* equation);
 GLAPI void GLAPIENTRY glGetClipPlanef(GLenum plane, GLfloat* equation);

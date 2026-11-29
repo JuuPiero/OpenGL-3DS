@@ -82,13 +82,17 @@ static bool channelMask(GLenum channel, bool* rgb, bool* alpha) {
 extern "C" {
 
 void glTexEnvi(GLenum target, GLenum pname, GLint param) {
+    DL_RECORD(DL_TEXENVF, (float)target, (float)pname, (float)param);
     if (target == GL_POINT_SPRITE && pname == GL_COORD_REPLACE) { flushPending(); G.coordReplace[G.activeTexture] = param != 0; return; }
     if (pname == GL_TEXTURE_ENV_COLOR) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     texEnv(target, pname, nullptr, param);
 }
 
 void glTexEnvf(GLenum target, GLenum pname, GLfloat param) {
-    if (pname == GL_RGB_SCALE || pname == GL_ALPHA_SCALE) texEnv(target, pname, &param, (GLint)param);
+    if (pname == GL_RGB_SCALE || pname == GL_ALPHA_SCALE) {
+        DL_RECORD(DL_TEXENVF, (float)target, (float)pname, param);
+        texEnv(target, pname, &param, (GLint)param);
+    }
     else glTexEnvi(target, pname, (GLint)param);
 }
 
@@ -96,6 +100,7 @@ void glTexEnviv(GLenum target, GLenum pname, const GLint* params) {
     if (pname == GL_TEXTURE_ENV_COLOR) {
         float f[4];
         for (int i = 0; i < 4; i++) f[i] = params[i] / 2147483647.0f;
+        DL_RECORD(DL_TEXENVFV, (float)target, (float)pname, f[0], f[1], f[2], f[3]);
         texEnv(target, pname, f, 0);
     } else {
         glTexEnvi(target, pname, params[0]);
@@ -104,7 +109,11 @@ void glTexEnviv(GLenum target, GLenum pname, const GLint* params) {
 
 void glTexEnvfv(GLenum target, GLenum pname, const GLfloat* params) {
     if (pname == GL_TEXTURE_ENV_COLOR || pname == GL_RGB_SCALE || pname == GL_ALPHA_SCALE)
+    {
+        if (pname == GL_TEXTURE_ENV_COLOR) DL_RECORD(DL_TEXENVFV, (float)target, (float)pname, params[0], params[1], params[2], params[3]);
+        else DL_RECORD(DL_TEXENVF, (float)target, (float)pname, params[0]);
         texEnv(target, pname, params, (GLint)params[0]);
+    }
     else
         glTexEnvi(target, pname, (GLint)params[0]);
 }

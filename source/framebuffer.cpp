@@ -225,8 +225,12 @@ using namespace gl3ds;
 extern "C" {
 
 void glClear(GLbitfield mask) {
-    if (mask & ~(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (mask & ~(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_ACCUM_BUFFER_BIT)) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     if (G.imm.inside) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    if (mask & GL_ACCUM_BUFFER_BIT) {
+        accumClear();
+        mask &= ~(GLbitfield)GL_ACCUM_BUFFER_BIT;
+    }
     clearInternal(mask);
 }
 
@@ -600,3 +604,51 @@ void glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffse
 }
 
 }  // extern "C"
+
+namespace gl3ds {
+
+// Writes RGBA8 (GL rows from the bottom) into the window rectangle of the current color buffer
+// (color write mask honoured). Read-modify-write of the whole buffer through synchronous copies.
+bool writeFramebuffer(int x, int y, int w, int h, const uint8_t* rgba) {
+    ensureFrame();
+    if (g_fbIncomplete || !G.curFb || !G.curFb->colorBuf) return false;
+    C3D_FrameBuf* fb = G.curFb;
+    int bpp = colorBufBytes(fb->colorFmt);
+    u32 bytes = (u32)fb->width * fb->height * (u32)bpp;
+    uint8_t* staging = (uint8_t*)linearAllocTracked(bytes);
+    if (!staging) return false;
+    gpuBeginSync();
+    GSPGPU_FlushDataCache(staging, bytes);
+    C3D_SyncTextureCopy((u32*)fb->colorBuf, 0, (u32*)staging, 0, bytes, 8);
+    GSPGPU_InvalidateDataCache(staging, bytes);
+    const int s = G.fbScale;
+    const int fw = fb->width, fh = fb->height;
+    pica::TexFmt tf = fb->colorFmt == GPU_RB_RGBA8 ? pica::TF_RGBA8 : fb->colorFmt == GPU_RB_RGB8 ? pica::TF_RGB8 :
+                      fb->colorFmt == GPU_RB_RGB565 ? pica::TF_RGB565 : fb->colorFmt == GPU_RB_RGBA5551 ? pica::TF_RGBA5551 : pica::TF_RGBA4;
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            int px = x + i, py = y + j;
+            if (px < 0 || py < 0 || px >= G.winW || py >= G.winH) continue;
+            const uint8_t* c = rgba + ((size_t)j * w + i) * 4;
+            for (int sy = 0; sy < (G.curRotated ? s : 1); sy++)
+                for (int sx = 0; sx < (G.curRotated ? s : 1); sx++) {
+                    int gx, gy;
+                    if (G.curRotated) { gx = py * s + sx; gy = (G.winW - 1 - px) * s + sy; }
+                    else { gx = px; gy = py; }
+                    int row = fh - 1 - gy;
+                    if (gx < 0 || gx >= fw || row < 0 || row >= fh) continue;
+                    uint8_t* p = staging + (size_t)tiledIndex((uint32_t)gx, (uint32_t)row, (uint32_t)fw) * bpp;
+                    uint8_t old[4], out[4];
+                    decodeColor(fb->colorFmt, p, old);
+                    for (int k = 0; k < 4; k++) out[k] = G.colorMask[k] ? c[k] : old[k];
+                    encodeTexel(tf, out, p);
+                }
+        }
+    GSPGPU_FlushDataCache(staging, bytes);
+    C3D_SyncTextureCopy((u32*)staging, 0, (u32*)fb->colorBuf, 0, bytes, 8);
+    gpuEndSync();
+    deferFree(staging, false);
+    return true;
+}
+
+}  // namespace gl3ds

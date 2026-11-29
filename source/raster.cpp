@@ -48,6 +48,7 @@ void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
 }
 
 void glDepthMask(GLboolean flag) {
+    DL_RECORD(DL_DEPTHMASK, (float)flag);
     flushPending();
     if (G.depthMask == (flag != 0)) return;
     G.depthMask = flag != 0;
@@ -55,6 +56,7 @@ void glDepthMask(GLboolean flag) {
 }
 
 void glDepthFunc(GLenum func) {
+    DL_RECORD(DL_DEPTHFUNC, (float)func);
     flushPending();
     if (mapDepthFunc(func) < 0) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     if (G.depthFunc == func) return;
@@ -90,6 +92,7 @@ void glStencilOp(GLenum fail, GLenum zfail, GLenum zpass) {
 }
 
 void glBlendFuncSeparate(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha) {
+    DL_RECORD(DL_BLENDFUNC, (float)srcRGB, (float)dstRGB, (float)srcAlpha, (float)dstAlpha);
     flushPending();
     if (mapBlendFactor(srcRGB) < 0 || mapBlendFactor(dstRGB) < 0 || mapBlendFactor(srcAlpha) < 0 ||
         mapBlendFactor(dstAlpha) < 0) {
@@ -119,6 +122,7 @@ void glBlendColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) {
 }
 
 void glAlphaFunc(GLenum func, GLclampf ref) {
+    DL_RECORD(DL_ALPHAFUNC, (float)func, ref);
     flushPending();
     if (mapCompareFunc(func) < 0) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     G.alphaFunc = func;
@@ -134,6 +138,7 @@ void glLogicOp(GLenum opcode) {
 }
 
 void glCullFace(GLenum mode) {
+    DL_RECORD(DL_CULLFACE, (float)mode);
     flushPending();
     if (mode != GL_FRONT && mode != GL_BACK && mode != GL_FRONT_AND_BACK) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     G.cullMode = mode;
@@ -141,6 +146,7 @@ void glCullFace(GLenum mode) {
 }
 
 void glFrontFace(GLenum mode) {
+    DL_RECORD(DL_FRONTFACE, (float)mode);
     flushPending();
     if (mode != GL_CW && mode != GL_CCW) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     G.frontFace = mode;
@@ -155,6 +161,7 @@ void glPolygonOffset(GLfloat factor, GLfloat units) {
 }
 
 void glShadeModel(GLenum mode) {
+    DL_RECORD(DL_SHADEMODEL, (float)mode);
     flushPending();
     // The PICA always interpolates (Gouraud); GL_FLAT is accepted but renders smooth.
     if (mode != GL_FLAT && mode != GL_SMOOTH) { GL3DS_ERR(GL_INVALID_ENUM); return; }
@@ -162,12 +169,14 @@ void glShadeModel(GLenum mode) {
 }
 
 void glLineWidth(GLfloat width) {
+    DL_RECORD(DL_LINEWIDTH, width);
     flushPending();
     if (width <= 0.0f) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     G.lineWidth = width;
 }
 
 void glPointSize(GLfloat size) {
+    DL_RECORD(DL_POINTSIZE, size);
     flushPending();
     if (size <= 0.0f) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     G.pointSize = size;

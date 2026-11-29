@@ -48,6 +48,11 @@ static void applyDepthMap() {
     bool w = false;
     ProjInfo pi = analyzeProjection(G.projStack[G.projDepth]);
     if (!user && G.depthMode != GL3DS_DEPTH_Z && pi.perspective) w = true;
+    // GL3DS_DEPTH_AUTO: a frame that mixed W-buffer (perspective) and Z-buffer (orthographic, user
+    // program) depth-tested draws makes the next frames use the Z-buffer for everything, so
+    // depths stay comparable on one depth buffer
+    if (G.depthTest) { if (w) G.frameSawW = true; else G.frameSawZ = true; }
+    if (w && G.depthMode == GL3DS_DEPTH_AUTO && G.mixedDepth) w = false;
     float offset = 0.0f;
     if (G.polygonOffsetFill) {
         // units of the 24-bit depth buffer; the PICA has no slope term: `factor` is applied as

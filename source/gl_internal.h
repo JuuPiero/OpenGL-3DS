@@ -456,6 +456,8 @@ struct Context {
     float lastFixed[12][4];
     float lastColorScale = -1.0f;
     bool wBufferActive = false;
+    bool frameSawW = false, frameSawZ = false, mixedDepth = false;   // automatic Z-buffer (validate.cpp)
+    bool listCompiling = false, listExecute = false;                 // display lists (dlist.cpp)
 };
 
 extern Context G;
@@ -578,3 +580,41 @@ inline void flushPending() {
     if (G.imm.pending) flushImmediate();
 }
 }  // namespace gl3ds
+
+namespace gl3ds {
+// Display lists (dlist.cpp): ops recorded by the listable entry points.
+enum DlOp {
+    DL_BEGIN = 1, DL_END, DL_VERTEX4, DL_COLOR4, DL_NORMAL3, DL_TEXCOORD4, DL_MATRIXMODE, DL_LOADIDENTITY,
+    DL_LOADMATRIX, DL_MULTMATRIX, DL_PUSHMATRIX, DL_POPMATRIX, DL_TRANSLATE, DL_ROTATE, DL_SCALE, DL_ORTHO,
+    DL_FRUSTUM, DL_ENABLE, DL_DISABLE, DL_BINDTEXTURE, DL_TEXENVF, DL_TEXENVFV, DL_LIGHTFV, DL_LIGHTMODELFV,
+    DL_MATERIALFV, DL_COLORMATERIAL, DL_SHADEMODEL, DL_LINEWIDTH, DL_POINTSIZE, DL_CULLFACE, DL_FRONTFACE,
+    DL_BLENDFUNC, DL_DEPTHFUNC, DL_DEPTHMASK, DL_ALPHAFUNC, DL_CALLLIST, DL_RECT,
+};
+void dlRecord(int op, const float* a, int n);
+void accumClear();   // accum.cpp
+void dlRecordArrays(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* indices);
+}  // namespace gl3ds
+// In a listable entry point: record the call while a list is compiled (and return unless
+// GL_COMPILE_AND_EXECUTE).
+#define DL_RECORD(op, ...)                                                                   \
+    do {                                                                                     \
+        if (::gl3ds::G.listCompiling) {                                                      \
+            const float _dl[] = {__VA_ARGS__};                                               \
+            ::gl3ds::dlRecord(op, _dl, (int)(sizeof(_dl) / sizeof(float)));                  \
+            if (!::gl3ds::G.listExecute) return;                                             \
+        }                                                                                    \
+    } while (0)
+#define DL_RECORD0(op)                                                                       \
+    do {                                                                                     \
+        if (::gl3ds::G.listCompiling) {                                                      \
+            ::gl3ds::dlRecord(op, nullptr, 0);                                               \
+            if (!::gl3ds::G.listExecute) return;                                             \
+        }                                                                                    \
+    } while (0)
+#define DL_RECORDV(op, ptr, n)                                                               \
+    do {                                                                                     \
+        if (::gl3ds::G.listCompiling) {                                                      \
+            ::gl3ds::dlRecord(op, ptr, n);                                                   \
+            if (!::gl3ds::G.listExecute) return;                                             \
+        }                                                                                    \
+    } while (0)

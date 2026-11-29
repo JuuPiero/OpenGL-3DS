@@ -542,6 +542,7 @@ void glDeleteTextures(GLsizei n, const GLuint* names) {
 }
 
 void glBindTexture(GLenum target, GLuint name) {
+    DL_RECORD(DL_BINDTEXTURE, (float)target, (float)name);
     flushPending();
     int u = G.activeTexture;
     TextureObj** slot;

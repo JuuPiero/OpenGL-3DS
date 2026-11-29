@@ -492,6 +492,8 @@ void drawWithEyeSpace(GLenum mode, int count) {
 
 }  // namespace
 
+bool readArrayAttr(const ArrayState& a, uint32_t i, float out[4], bool norm) { return readArray(a, i, out, norm); }
+
 bool needsExpansion(GLenum mode) {
     if (G.expanding || (G.program && G.program->linked)) return false;
     if (mode == GL_POINTS || mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) return true;

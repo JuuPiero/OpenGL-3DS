@@ -24,6 +24,7 @@ void flushImmediate() {
 }
 
 static void emitVertex(float x, float y, float z, float w) {
+    DL_RECORD(DL_VERTEX4, x, y, z, w);
     ImmediateState& im = G.imm;
     if (!im.inside) return;
     // points / lines are expanded on the CPU when the batch is drawn (expand.cpp)
@@ -68,6 +69,7 @@ using namespace gl3ds;
 extern "C" {
 
 void glBegin(GLenum mode) {
+    DL_RECORD(DL_BEGIN, (float)mode);
     ImmediateState& im = G.imm;
     if (im.inside || (G.program && G.program->linked)) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
     if (mode > GL_POLYGON) { GL3DS_ERR(GL_INVALID_ENUM); return; }
@@ -100,6 +102,7 @@ void glBegin(GLenum mode) {
 }
 
 void glEnd(void) {
+    DL_RECORD0(DL_END);
     ImmediateState& im = G.imm;
     if (!im.inside) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
     im.inside = false;
@@ -130,12 +133,14 @@ void glVertex4f(GLfloat x, GLfloat y, GLfloat z, GLfloat w) { emitVertex(x, y, z
 void glVertex4fv(const GLfloat* v) { emitVertex(v[0], v[1], v[2], v[3]); }
 
 void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
+    DL_RECORD(DL_COLOR4, r, g, b, a);
     G.curColor[0] = r; G.curColor[1] = g; G.curColor[2] = b; G.curColor[3] = a;
 }
 void glColor3f(GLfloat r, GLfloat g, GLfloat b) { glColor4f(r, g, b, 1.0f); }
 void glColor3fv(const GLfloat* v) { glColor4f(v[0], v[1], v[2], 1.0f); }
 void glColor4fv(const GLfloat* v) { glColor4f(v[0], v[1], v[2], v[3]); }
 void glColor4ub(GLubyte r, GLubyte g, GLubyte b, GLubyte a) {
+    DL_RECORD(DL_COLOR4, r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
     glColor4f(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
 }
 void glColor3ub(GLubyte r, GLubyte g, GLubyte b) { glColor4ub(r, g, b, 255); }
@@ -143,11 +148,13 @@ void glColor3ubv(const GLubyte* v) { glColor4ub(v[0], v[1], v[2], 255); }
 void glColor4ubv(const GLubyte* v) { glColor4ub(v[0], v[1], v[2], v[3]); }
 
 void glNormal3f(GLfloat x, GLfloat y, GLfloat z) {
+    DL_RECORD(DL_NORMAL3, x, y, z);
     G.curNormal[0] = x; G.curNormal[1] = y; G.curNormal[2] = z;
 }
 void glNormal3fv(const GLfloat* v) { glNormal3f(v[0], v[1], v[2]); }
 
 void glMultiTexCoord4f(GLenum target, GLfloat s, GLfloat t, GLfloat r, GLfloat q) {
+    DL_RECORD(DL_TEXCOORD4, (float)target, s, t, r, q);
     int u = (int)target - GL_TEXTURE0;
     if (u < 0 || u > 2) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     float* tc = G.curTexCoord[u];
@@ -162,6 +169,7 @@ void glTexCoord2i(GLint s, GLint t) { glMultiTexCoord4f(GL_TEXTURE0, (float)s, (
 void glTexCoord4f(GLfloat s, GLfloat t, GLfloat r, GLfloat q) { glMultiTexCoord4f(GL_TEXTURE0, s, t, r, q); }
 
 void glRectf(GLfloat x1, GLfloat y1, GLfloat x2, GLfloat y2) {
+    DL_RECORD(DL_RECT, x1, y1, x2, y2);
     glBegin(GL_QUADS);
     glVertex2f(x1, y1);
     glVertex2f(x2, y1);

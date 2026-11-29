@@ -330,6 +330,10 @@ void gl3dsExit(void) {
 void gl3dsSwapBuffers(void) {
     if (!G.initialized) return;
     flushImmediate();
+    if (G.frameSawW && G.frameSawZ) G.mixedDepth = true;
+    else if (G.frameSawW || G.frameSawZ) G.mixedDepth = false;
+    G.frameSawW = G.frameSawZ = false;
+    G.dirty |= D_DEPTHMAP;
     if (!G.inFrame) {
         // nothing drawn this frame: keep the pace
         if (!(G.flags & GL3DS_INIT_VSYNC_OFF)) gspWaitForVBlank();
@@ -523,8 +527,14 @@ static void setCap(GLenum cap, bool on) {
     }
 }
 
-void glEnable(GLenum cap) { setCap(cap, true); }
-void glDisable(GLenum cap) { setCap(cap, false); }
+void glEnable(GLenum cap) {
+    DL_RECORD(DL_ENABLE, (float)cap);
+    setCap(cap, true);
+}
+void glDisable(GLenum cap) {
+    DL_RECORD(DL_DISABLE, (float)cap);
+    setCap(cap, false);
+}
 
 GLboolean glIsEnabled(GLenum cap) {
     switch (cap) {
