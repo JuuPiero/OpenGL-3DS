@@ -428,8 +428,14 @@ Mỗi thư mục trong `examples/` build ra một `.3dsx`; ảnh chụp từ Cit
   `glGenerateMipmap` của FBO**: đồng bộ với GPU (kết thúc phần đã ghi của frame, copy GX đồng bộ) —
   vài ms mỗi lần; không nên gọi mỗi lệnh vẽ.
 - Display list: phát lại chuỗi lệnh đã ghi (chi phí tương đương immediate mode).
-- Texgen: biến thể vertex shader thứ ba (165 lệnh, viết bằng GLSL và nướng sẵn vào thư viện), chỉ dùng
-  khi có `GL_TEXTURE_GEN_*` bật.
+- Texgen: biến thể vertex shader thứ ba (khoảng 180 lệnh, viết bằng GLSL và nướng sẵn vào thư viện), chỉ
+  dùng khi có `GL_TEXTURE_GEN_*` bật. (Trước bản sửa 2026-11: trình biên dịch GLSL xuất `gl3ds_EyeNormal`
+  như một vị trí — quaternion pháp tuyến = −pháp tuyến — nên mọi lệnh vẽ có chiếu sáng + texgen, ví dụ
+  env map / shadow lookup, và mọi shader GLSL dùng fragment lighting bị chiếu sáng sai phía.)
+- Mỗi lệnh vẽ chỉ gọi lại `C3D_SetBufInfo` khi cấu hình vertex buffer khác lần trước (citro3d gửi lại cả
+  bảng 12 buffer mỗi lần được set). Chi phí CPU của một lệnh vẽ trong Citra: khoảng 55–60 µs khi chỉ
+  uniform thay đổi (khoảng 15 µs trong đó là `C3D_DrawElements` của citro3d), 85 µs với một vật liệu
+  chiếu sáng đầy đủ — gộp lệnh vẽ (ThreeDS `InstancedMesh`) là cách giảm chính.
 
 ## Việc còn lại
 

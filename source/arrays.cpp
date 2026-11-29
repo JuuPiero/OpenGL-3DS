@@ -91,7 +91,11 @@ static void submitDrawOnce(const DrawSetup& s) {
         G.lastAttr = ai;
         memset(G.lastFixedSig, 0xFF, sizeof(G.lastFixedSig));
     }
-    C3D_SetBufInfo(&bi);
+    if (!G.lastBufValid || memcmp(&bi, &G.lastBuf, sizeof(bi)) != 0) {
+        C3D_SetBufInfo(&bi);
+        G.lastBuf = bi;
+        G.lastBufValid = true;
+    }
     for (int k = 0; k < s.n; k++) {
         const AttrSetup& a = s.a[k];
         if (!a.fixed) continue;

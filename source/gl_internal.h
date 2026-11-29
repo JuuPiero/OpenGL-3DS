@@ -465,6 +465,8 @@ struct Context {
 
     // validate() caches
     C3D_AttrInfo lastAttr;
+    C3D_BufInfo lastBuf;        // last C3D_SetBufInfo (same buffers: not set again, citro3d re-emits it otherwise)
+    bool lastBufValid = false;
     uint32_t lastFixedSig[12];
     float lastFixed[12][4];
     float lastColorScale = -1.0f;

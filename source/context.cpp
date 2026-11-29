@@ -252,6 +252,7 @@ static void initDefaults() {
     memset(&G.stats, 0, sizeof(G.stats));
     memset(G.lastFixedSig, 0xFF, sizeof(G.lastFixedSig));
     memset(&G.lastAttr, 0, sizeof(G.lastAttr));
+    G.lastBufValid = false;
 }
 
 static bool initLighting() {

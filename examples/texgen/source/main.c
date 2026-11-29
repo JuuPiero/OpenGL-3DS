@@ -31,8 +31,8 @@ int main(void) {
     for (int i = 0, k = 0; i < SEG; i++)
         for (int j = 0; j < SEG; j++) {
             unsigned short a = i * (SEG + 1) + j, b = a + SEG + 1;
-            si[k++] = a; si[k++] = b; si[k++] = a + 1;
-            si[k++] = b; si[k++] = b + 1; si[k++] = a + 1;
+            si[k++] = a; si[k++] = a + 1; si[k++] = b;      // counter-clockwise seen from outside
+            si[k++] = b; si[k++] = a + 1; si[k++] = b + 1;
         }
     // sphere-map texture: a bright window + horizon on a dark ball
     static unsigned char sm[64 * 64 * 3], stripes[8 * 32 * 3], cubeImg[32 * 32 * 3];

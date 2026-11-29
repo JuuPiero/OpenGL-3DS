@@ -187,6 +187,7 @@ static void clearWithQuad(bool color, bool depth, bool stencil) {
     BufInfo_Init(&bi);
     BufInfo_Add(&bi, v, 16, 1, 0x0);
     C3D_SetBufInfo(&bi);
+    G.lastBufValid = false;
     C3D_DrawArrays(GPU_TRIANGLE_FAN, 0, 4);
     G.lastColorScale = 1.0f;
     // everything touched above comes back from the GL state on the next draw

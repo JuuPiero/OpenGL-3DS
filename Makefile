@@ -108,7 +108,7 @@ common.o front.o vs.o fs.o build.o pica_asm.o container.o : CXXFLAGS := $(subst 
 	@$(bin2o)
 
 # fixed-function shader variants written in GLSL (baked by the host tool)
-%.shbin : %.vert
+%.shbin : %.vert $(GLSL2PICA)
 	@echo $(notdir $<)
 	@$(GLSL2PICA) --shbin $@ $<
 

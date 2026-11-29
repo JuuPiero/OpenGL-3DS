@@ -255,3 +255,20 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
   frame and, with vsync, the vblank pacing of citro3d's FrameSync) + mid-frame flushes / sync
   read-backs, reported at swap. A frame's CPU cost = wall time between swaps - waitMs (TwoDS's
   `Application::frameCpuMs`); measuring around the draw calls alone includes the vsync wait.
+
+## Found while adding ThreeDS instancing (2026-11)
+- GLSL `gl3ds_EyeNormal` / `gl3ds_EyePosition` routing (vs.cpp): both names share the prefix
+  "gl3ds_Eye" — the check used `name[6]` ('E' for both), so the normal was routed as a position and
+  the normal quaternion became `-normal` (w = 0). Everything lit through ff_texgen (env maps, eye-linear
+  shadow lookups) and every GLSL program with fragment lighting was lit from the wrong side; it looked
+  plausible on the texgen example only because that example's sphere was wound inside out (both fixed;
+  `glsl_vs_eye_normal_quaternion` checks the routing with the VS interpreter: shbin output types 1 =
+  normalquat, 8 = view). Compare lit draws through different shader paths (FF vs GLSL vs picasso) in
+  screenshots when touching any of them.
+- Baked FF variants (`ff_texgen.shbin`) depend on `tools/bin/glsl2pica` in the Makefile: a compiler fix
+  rebuilds them (they were silently kept before).
+- `submitDrawOnce` skips `C3D_SetBufInfo` when the buffer config equals `G.lastBuf` (`lastBufValid`;
+  code that sets citro3d buffer info itself, like the clear quad, must clear the flag).
+- Measured per-draw CPU cost in Citra (instruction counts): ~57 µs for a draw where only uniforms change
+  (validate ~12, attribute setup ~5, drawInternal bookkeeping ~13, `C3D_DrawElements` ~27 of which
+  ~15 is citro3d's floor with nothing dirty), ~85 µs for ThreeDS's full lit-material path.

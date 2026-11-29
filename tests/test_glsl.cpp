@@ -468,6 +468,52 @@ TEST(glsl_vs_builtins) {
         "inverse trig", 2.0f, -1.0f, 2e-3f);
 }
 
+// gl3ds_EyeNormal becomes the normal quaternion (ff_lit's: rotation of +Z onto the normal by 180
+// degrees about the bisector, (n.xy / 2s, s, 0) with s = sqrt((1 + n.z) / 2)) and gl3ds_EyePosition
+// the view vector (-position). Both names start with "gl3ds_Eye": the normal was once routed as a
+// position (quaternion = -normal), which lit env-mapped meshes from the wrong side.
+TEST(glsl_vs_eye_normal_quaternion) {
+    const char* vs =
+        "#version 300 es\n#extension GL_3DS_fragment_lighting : enable\n"
+        "in vec4 p; in vec3 n; uniform vec4 u;\n"
+        "void main() { gl3ds_EyeNormal = n; gl3ds_EyePosition = p.xyz * 2.0; gl_Position = p + u * 0.0; }\n";
+    const char* fs =
+        "#version 300 es\n#extension GL_3DS_fragment_lighting : enable\nprecision mediump float;\nout vec4 c;\n"
+        "void main() { c = gl3ds_FragmentPrimaryColor; }\n";
+    char* log = nullptr;
+    size_t size = 0;
+    uint8_t* ctr = compile(vs, fs, &log, &size);
+    CHECK(ctr != nullptr);
+    if (!ctr) { free(log); return; }
+    const float normals[4][3] = {{0, 0, 1}, {0, 1, 0}, {0.6f, 0, 0.8f}, {-0.48f, 0.6f, -0.64f}};
+    for (int k = 0; k < 4; k++) {
+        Ref r;
+        r.salt = 1; r.range = 1; r.lo = 0;
+        Target* t = (Target*)calloc(1, sizeof(Target));
+        setupTarget(*t, ctr, r);
+        const CtrAttrib* At = (const CtrAttrib*)(ctr + t->h->attrOff);
+        float pos[4] = {0.25f, -0.5f, -2, 1};
+        for (uint32_t i = 0; i < t->h->attrCount; i++) {
+            const char* name = ctrStr(t->h, At[i].name);
+            float* in = t->vm.in[At[i].reg];
+            if (!strcmp(name, "n")) { in[0] = normals[k][0] * 3; in[1] = normals[k][1] * 3; in[2] = normals[k][2] * 3; }
+            else memcpy(in, pos, 16);
+        }
+        t->vm.run();
+        const float* nn = normals[k];
+        float s = sqrtf((1 + nn[2]) / 2);
+        float exp[4] = {nn[0] / (2 * s), nn[1] / (2 * s), s, 0};
+        float q[4] = {0, 0, 0, 0}, view[4] = {0, 0, 0, 0};
+        CHECK(semValue(*t, 1, q));      // shbin output types: 1 = normalquat, 8 = view
+        CHECK(semValue(*t, 8, view));
+        for (int c = 0; c < 4; c++) CHECK(fabsf(q[c] - exp[c]) < 2e-3f);
+        for (int c = 0; c < 3; c++) CHECK(fabsf(view[c] + 2 * pos[c]) < 2e-3f);
+        free(t);
+    }
+    free(ctr);
+    free(log);
+}
+
 TEST(glsl_vs_control_flow) {
     checkVS(
         "attribute vec4 p; uniform vec4 lights[4]; varying vec4 v_color;\n"
