@@ -255,3 +255,13 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
   frame and, with vsync, the vblank pacing of citro3d's FrameSync) + mid-frame flushes / sync
   read-backs, reported at swap. A frame's CPU cost = wall time between swaps - waitMs (TwoDS's
   `Application::frameCpuMs`); measuring around the draw calls alone includes the vsync wait.
+
+## Fixes made for PiaEngine's 3DS render work (branch pia-render)
+- GLSL `gl3ds_EyeNormal` routing tested `name[6] == 'N'` (index 6 is the 'E' of both builtins), so the normal went
+  out like the view vector (-n, w = 0) instead of the normal quaternion: every GLSL fragment-lighting shader and the
+  baked texgen FF variant (env-mapped lit materials) lit with a wrong normal (up-facing surfaces dark). Test
+  `glsl_eye_normal_quaternion` rotates +Z by the output quaternion. (main got an equivalent fix with the instancing
+  work: keep one when merging.)
+- `gl3dsInitEx` after `gl3dsExit` rebuilds `G` (placement new): an app switching libraries (TwoDS <-> ThreeDS) otherwise
+  kept caches (light LUT versions, TEV / attribute / uniform caches) that skipped uploads the new GPU state needed.
+  GL objects of the old context are dropped (gl3dsExit never freed them): delete them before exiting.
