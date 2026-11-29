@@ -966,6 +966,11 @@ static uint8_t semGroup(uint8_t sem, uint8_t* slot) {
 }
 
 void defaultRoutes(Arena& A, Shader* vs, Vec<VaryingRoute>& routes) {
+    // fragment lighting outputs written by the vertex shader
+    if (vs->builtins[BV_3DS_EYENORMAL])
+        for (int c = 0; c < 4; c++) { VaryingRoute r = {"gl3ds_EyeNormal", (uint8_t)c, (uint8_t)(SEM_NQ + c)}; routes.push(A, r); }
+    if (vs->builtins[BV_3DS_EYEPOSITION])
+        for (int c = 0; c < 3; c++) { VaryingRoute r = {"gl3ds_EyePosition", (uint8_t)c, (uint8_t)(SEM_VIEW + c)}; routes.push(A, r); }
     int tc = 0;
     bool color = false;
     for (int i = 0; i < vs->varyings.n; i++) {

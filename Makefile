@@ -50,11 +50,13 @@ export DEPSDIR := $(CURDIR)/$(BUILD)
 CFILES       := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES     := $(filter-out $(GLSL_EXCLUDE),$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp))))
 SHLISTFILES  := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.shlist)))
+VERTFILES    := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.vert)))
+export GLSL2PICA := $(CURDIR)/tools/bin/glsl2pica$(if $(findstring Windows,$(OS)),.exe,$(if $(wildcard $(CURDIR)/tools/bin/glsl2pica.exe),.exe,))
 
-export OFILES_BIN     := $(SHLISTFILES:.shlist=.shbin.o)
+export OFILES_BIN     := $(SHLISTFILES:.shlist=.shbin.o) $(VERTFILES:.vert=.shbin.o)
 export OFILES_SOURCES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o)
 export OFILES         := $(OFILES_BIN) $(OFILES_SOURCES)
-export HFILES         := $(SHLISTFILES:.shlist=_shbin.h)
+export HFILES         := $(SHLISTFILES:.shlist=_shbin.h) $(VERTFILES:.vert=_shbin.h)
 
 export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
                   $(foreach dir,$(LIBDIRS),-I$(dir)/include) \
@@ -67,7 +69,7 @@ all: $(BUILD)
 lib:
 	@[ -d $@ ] || mkdir -p $@
 
-$(BUILD): lib
+$(BUILD): lib tools
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
@@ -104,6 +106,11 @@ common.o front.o vs.o fs.o build.o pica_asm.o container.o : CXXFLAGS := $(subst 
 %.shbin.o %_shbin.h : %.shbin
 	@echo $(notdir $<)
 	@$(bin2o)
+
+# fixed-function shader variants written in GLSL (baked by the host tool)
+%.shbin : %.vert
+	@echo $(notdir $<)
+	@$(GLSL2PICA) --shbin $@ $<
 
 -include $(DEPENDS)
 

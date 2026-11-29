@@ -105,7 +105,46 @@ void uploadFFMatrices() {
     const FFProgram& p = G.ff[G.boundFF];
     const Mat4& mv = G.mvStack[G.mvDepth];
     Mat4 proj;
-    mat4Mul(proj, picaClipFix(G.curRotated), G.projStack[G.projDepth]);
+    if (p.glsl) proj = G.projStack[G.projDepth];   // the GLSL-built variant applies the clip fix itself
+    else mat4Mul(proj, picaClipFix(G.curRotated), G.projStack[G.projDepth]);
+    if (p.uClip >= 0) {
+        C3D_FVec* c = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uClip, 1);
+        if (G.curRotated) { c->x = 0; c->y = 0; c->z = 1; c->w = -1; }
+        else { c->x = 1; c->y = 1; c->z = 0; c->w = 0; }
+    }
+    if (p.uTgPlane >= 0 && p.uTgWeight >= 0) {
+        C3D_FVec* pl = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uTgPlane, 24);
+        C3D_FVec* wt = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uTgWeight, 18);
+        for (int u = 0; u < 3; u++) {
+            const Context::TexGen& tg = G.texGen[u];
+            for (int c = 0; c < 4; c++) {
+                C3D_FVec& o = pl[8 * u + c];
+                C3D_FVec& e = pl[8 * u + 4 + c];
+                o.x = tg.objPlane[c][0]; o.y = tg.objPlane[c][1]; o.z = tg.objPlane[c][2]; o.w = tg.objPlane[c][3];
+                e.x = tg.eyePlane[c][0]; e.y = tg.eyePlane[c][1]; e.z = tg.eyePlane[c][2]; e.w = tg.eyePlane[c][3];
+            }
+            // weights: lane c of source k is 1 when coordinate c comes from source k
+            float w[6][4];
+            memset(w, 0, sizeof(w));
+            for (int c = 0; c < 4; c++) {
+                int src = 0;
+                if (tg.enabled[c]) {
+                    switch (tg.mode[c]) {
+                        case GL_OBJECT_LINEAR: src = 1; break;
+                        case GL_EYE_LINEAR: src = 2; break;
+                        case GL_SPHERE_MAP: src = 3; break;
+                        case GL_REFLECTION_MAP: src = 4; break;
+                        case GL_NORMAL_MAP: src = 5; break;
+                    }
+                }
+                w[src][c] = 1.0f;
+            }
+            for (int k = 0; k < 6; k++) {
+                C3D_FVec& d = wt[6 * u + k];
+                d.x = w[k][0]; d.y = w[k][1]; d.z = w[k][2]; d.w = w[k][3];
+            }
+        }
+    }
     if (p.uMvp >= 0) {
         Mat4 mvp;
         mat4Mul(mvp, proj, mv);
@@ -122,7 +161,7 @@ void uploadFFMatrices() {
         }
     }
     for (int u = 0; u < 3; u++)
-        if (p.uTex[u] >= 0) writeMatRows(p.uTex[u], G.texStack[u][G.texDepth[u]], u == 0 ? 3 : 2);  // unit 0: s, t, r (cube maps)
+        if (p.uTex[u] >= 0) writeMatRows(p.uTex[u], G.texStack[u][G.texDepth[u]], p.glsl ? 4 : u == 0 ? 3 : 2);  // unit 0: s, t, r (cube maps)
 }
 
 static void bindProgram() {
@@ -140,7 +179,7 @@ static void bindProgram() {
             G.dirty |= D_UNIFORMS | D_DEPTHMAP;
         }
     } else {
-        int v = G.lighting ? FF_LIT : FF_UNLIT;
+        int v = texGenActive() ? FF_TEXGEN : G.lighting ? FF_LIT : FF_UNLIT;
         if (G.boundFF != v) {
             C3D_BindProgram(&G.ff[v].prog);
             G.boundFF = v;

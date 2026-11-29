@@ -259,11 +259,13 @@ struct ImmediateState {
 // ---------------------------------------------------------------------------------------------
 // Fixed-function shader variants
 
-enum { FF_UNLIT = 0, FF_LIT = 1, FF_COUNT = 2 };
+enum { FF_UNLIT = 0, FF_LIT = 1, FF_TEXGEN = 2, FF_COUNT = 3 };
 
 struct FFProgram {
     shaderProgram_s prog;
     int8_t uMvp = -1, uProj = -1, uMv = -1, uNrm = -1, uTex[3] = {-1, -1, -1}, uScale = -1;
+    int8_t uTgPlane = -1, uTgWeight = -1, uClip = -1;   // FF_TEXGEN (GLSL-built variant)
+    bool glsl = false;   // projection given unfixed, clip fix uniform
 };
 
 struct DeferredFree {
@@ -307,6 +309,7 @@ struct Context {
     // fixed-function programs
     FFProgram ff[FF_COUNT];
     DVLB_s* ffDvlb = nullptr;
+    DVLB_s* ffTexgenDvlb = nullptr;
     int boundFF = -1;                    // FF variant bound in citro3d (-1 = none / user)
     ProgramObj* boundUser = nullptr;
     C3D_Tex dummyTex;                    // 8x8 white, bound to unused units

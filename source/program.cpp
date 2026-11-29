@@ -7,6 +7,7 @@
 // is shared by every program).
 #include "gl_internal.h"
 #include "ff_shbin.h"
+#include "ff_texgen_shbin.h"
 #ifndef GL3DS_NO_GLSL_COMPILER
 #include "glsl/glsl.h"
 #endif
@@ -19,10 +20,12 @@ static const int kGeomFlag = 0x1000;
 
 void initFFPrograms() {
     G.ffDvlb = DVLB_ParseFile((u32*)ff_shbin, ff_shbin_size);
+    G.ffTexgenDvlb = DVLB_ParseFile((u32*)ff_texgen_shbin, ff_texgen_shbin_size);
     for (int v = 0; v < FF_COUNT; v++) {
         FFProgram& p = G.ff[v];
         shaderProgramInit(&p.prog);
-        shaderProgramSetVsh(&p.prog, &G.ffDvlb->DVLE[v]);
+        shaderProgramSetVsh(&p.prog, v == FF_TEXGEN ? &G.ffTexgenDvlb->DVLE[0] : &G.ffDvlb->DVLE[v]);
+        p.glsl = v == FF_TEXGEN;
         shaderInstance_s* si = p.prog.vertexShader;
         p.uMvp = shaderInstanceGetUniformLocation(si, "mvp");
         p.uProj = shaderInstanceGetUniformLocation(si, "proj");
@@ -32,6 +35,9 @@ void initFFPrograms() {
         p.uTex[1] = shaderInstanceGetUniformLocation(si, "texmtx1");
         p.uTex[2] = shaderInstanceGetUniformLocation(si, "texmtx2");
         p.uScale = shaderInstanceGetUniformLocation(si, "attrscale");
+        p.uTgPlane = shaderInstanceGetUniformLocation(si, "tgPlane");
+        p.uTgWeight = shaderInstanceGetUniformLocation(si, "tgWeight");
+        p.uClip = shaderInstanceGetUniformLocation(si, "gl3ds_ClipFix");
     }
 }
 
