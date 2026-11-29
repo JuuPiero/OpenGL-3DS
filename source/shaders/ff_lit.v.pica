@@ -6,6 +6,7 @@
 .fvec proj[4], mv[4], nrm[3]
 .fvec texmtx0[3], texmtx1[2], texmtx2[2]
 .fvec attrscale
+.fvec viewsel     ; view = eye * viewsel.x + viewsel.yzw: (-1, 0, 0, 0) local viewer, (0, 0, 0, 1) infinite
 
 .constf myconst(0.0, 1.0, -1.0, 0.5)
 .alias  zeros myconst.xxxx
@@ -35,8 +36,9 @@
 	dp4 r1.z, mv[2], inpos
 	dp4 r1.w, mv[3], inpos
 
-	; view vector (towards the eye)
-	mov outview, -r1
+	; view vector (towards the eye): -eye position (local viewer) or +Z (infinite viewer)
+	mul r2, viewsel.xxxx, r1
+	add outview, viewsel.yzww, r2
 
 	dp4 outpos.x, proj[0], r1
 	dp4 outpos.y, proj[1], r1

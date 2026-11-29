@@ -32,7 +32,37 @@ struct DrawSetup {
 
 extern bool g_fbIncomplete;
 
+static void submitDrawOnce(const DrawSetup& s);
+
+// Two-pass draws: back faces with their own material (two-sided lighting + glMaterial(GL_BACK))
+// or stencil state (glStencil*Separate) are drawn in a second pass culling the front faces.
+static bool needTwoPass() {
+    if (G.cullFace) return false;   // one side is culled anyway (the application chose)
+    bool user = G.program && G.program->linked;
+    bool material = !user && G.lighting && G.lightModelTwoSide && G.backMaterialSet &&
+                    memcmp(&G.backMaterial, &G.material, sizeof(MaterialState)) != 0;
+    bool stencil = G.stencilTest && (G.stencilBackFunc != G.stencilFunc || G.stencilBackRef != G.stencilRef ||
+                                     G.stencilBackValueMask != G.stencilValueMask || G.stencilBackWriteMask != G.stencilWriteMask ||
+                                     G.stencilBackFail != G.stencilFail || G.stencilBackZFail != G.stencilZFail ||
+                                     G.stencilBackZPass != G.stencilZPass);
+    return material || stencil;
+}
+
 static void submitDraw(const DrawSetup& s) {
+    if (!needTwoPass()) { submitDrawOnce(s); return; }
+    const uint32_t faceState = D_CULL | D_STENCIL | D_LIGHTING | D_TEXENV;
+    G.facePass = 1;
+    G.dirty |= faceState;
+    submitDrawOnce(s);
+    checkCommandSpace(512);   // a flush keeps the vertex data in place (the ring is only reset)
+    G.facePass = 2;
+    G.dirty |= faceState;
+    submitDrawOnce(s);
+    G.facePass = 0;
+    G.dirty |= faceState;
+}
+
+static void submitDrawOnce(const DrawSetup& s) {
     validate();
     if (g_fbIncomplete) { GL3DS_ERR(GL_INVALID_FRAMEBUFFER_OPERATION); return; }
     if (scissorEmpty()) return;

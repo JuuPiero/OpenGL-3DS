@@ -277,6 +277,7 @@ struct FFProgram {
     shaderProgram_s prog;
     int8_t uMvp = -1, uProj = -1, uMv = -1, uNrm = -1, uTex[3] = {-1, -1, -1}, uScale = -1;
     int8_t uTgPlane = -1, uTgWeight = -1, uClip = -1;   // FF_TEXGEN (GLSL-built variant)
+    int8_t uViewSel = -1;
     bool glsl = false;   // projection given unfixed, clip fix uniform
 };
 
@@ -354,6 +355,14 @@ struct Context {
     GLint stencilRef = 0;
     GLuint stencilValueMask = 0xFF, stencilWriteMask = 0xFF;
     GLenum stencilFail = GL_KEEP, stencilZFail = GL_KEEP, stencilZPass = GL_KEEP;
+    // back-face stencil state (glStencil*Separate): drawn in a second pass when it differs
+    GLenum stencilBackFunc = GL_ALWAYS;
+    GLint stencilBackRef = 0;
+    GLuint stencilBackValueMask = 0xFF, stencilBackWriteMask = 0xFF;
+    GLenum stencilBackFail = GL_KEEP, stencilBackZFail = GL_KEEP, stencilBackZPass = GL_KEEP;
+    int facePass = 0;                    // 0 both faces, 1 front pass, 2 back pass (two-pass draws)
+    bool clipPlaneEnabled[6] = {false, false, false, false, false, false};
+    float clipPlane[6][4];               // eye space
     GLenum cullMode = GL_BACK, frontFace = GL_CCW;
     float polyFactor = 0.0f, polyUnits = 0.0f;
     GLenum shadeModel = GL_SMOOTH;
@@ -410,8 +419,12 @@ struct Context {
     // lighting
     LightState lights[8];
     MaterialState material;
+    MaterialState backMaterial;          // glMaterial(GL_BACK): used in the back pass of two-sided lighting
+    bool backMaterialSet = false;
     float lightModelAmbient[4] = {0.2f, 0.2f, 0.2f, 1.0f};
     bool lightModelTwoSide = false;
+    bool lightModelLocalViewer = false;   // GL default: infinite viewer (view direction (0, 0, 1))
+    bool separateSpecular = false;        // GL_LIGHT_MODEL_COLOR_CONTROL = GL_SEPARATE_SPECULAR_COLOR
     GLenum colorMaterialMode = GL_AMBIENT_AND_DIFFUSE;
     PicaLights pl;
 
@@ -490,6 +503,12 @@ void applyProcTex(bool active);
 bool procTexActive();
 uint8_t texcoordUnits();               // texture coordinate sets the draw must provide
 void uploadLighting();
+struct LightingParams {
+    float sl, sm, s;      // light / material / combined color scales (1, 2, 4)
+    uint32_t ambient;     // color-material ambient constant (0xAABBGGRR, / s)
+    uint32_t emission;    // emission constant (/ s)
+};
+void lightingParams(LightingParams* out);
 void uploadFog();
 
 // draws (arrays.cpp)

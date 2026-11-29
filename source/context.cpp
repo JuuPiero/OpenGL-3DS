@@ -481,6 +481,11 @@ static void setCap(GLenum cap, bool on) {
         case GL_TEXTURE_CUBE_MAP:
             if (G.textureCube[G.activeTexture] != on) { G.textureCube[G.activeTexture] = on; markDirty(D_TEXTURES | D_TEXENV | D_PROGRAM | D_MATRICES); }
             return;
+        case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2: case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5: {
+            int i = (int)(cap - GL_CLIP_PLANE0);
+            if (G.clipPlaneEnabled[i] != on) { G.clipPlaneEnabled[i] = on; markDirty(D_CULL); }
+            return;
+        }
         case GL_PROCEDURAL_TEXTURE_3DS:
             if (G.procTex.enabled != on) { G.procTex.enabled = on; markDirty(D_TEXENV | D_TEXTURES); }
             return;
@@ -539,6 +544,8 @@ GLboolean glIsEnabled(GLenum cap) {
         case GL_TEXTURE_CUBE_MAP: return G.textureCube[G.activeTexture];
         case GL_TEXTURE_1D: return G.texture1D[G.activeTexture];
         case GL_PROCEDURAL_TEXTURE_3DS: return G.procTex.enabled;
+        case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2: case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
+            return G.clipPlaneEnabled[cap - GL_CLIP_PLANE0];
         case GL_TEXTURE_GEN_S: case GL_TEXTURE_GEN_T: case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q:
             return G.texGen[G.activeTexture].enabled[cap - GL_TEXTURE_GEN_S];
         case GL_TEXTURE_GEN_STR_OES: return G.texGen[G.activeTexture].enabled[0];
@@ -572,7 +579,7 @@ static int getValues(GLenum pname, float* f, bool* isInt) {
         case GL_MAX_TEXTURE_SIZE: return one(1024);
         case GL_MAX_TEXTURE_UNITS: return one(3);
         case GL_MAX_LIGHTS: return one(8);
-        case GL_MAX_CLIP_PLANES: return one(0);
+        case GL_MAX_CLIP_PLANES: return one(1);   // one PICA user clip plane
         case GL_MAX_MODELVIEW_STACK_DEPTH: return one(32);
         case GL_MAX_PROJECTION_STACK_DEPTH: return one(4);
         case GL_MAX_TEXTURE_STACK_DEPTH: return one(4);

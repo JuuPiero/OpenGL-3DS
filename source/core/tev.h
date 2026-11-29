@@ -42,6 +42,9 @@ struct TevInput {
     uint32_t emission = 0;   // 0xAABBGGRR, used when the light env cannot hold it (color material)
     uint8_t diffuseAlpha = 255;
     bool emissionNonZero = false;
+    bool separateSpecular = false;   // GL_SEPARATE_SPECULAR_COLOR: specular added after the texture units
+    uint32_t ambient = 0;            // 0x00BBGGRR: ambient (+ emission) constant for CM_DIFFUSE / CM_AMBIENT
+    uint8_t lightScale = 1;          // 1, 2, 4: light env colors divided by it (colors above 1)
     int unitCount = 0;
     TevUnitInput units[3];
 };

@@ -38,6 +38,7 @@ void initFFPrograms() {
         p.uTgPlane = shaderInstanceGetUniformLocation(si, "tgPlane");
         p.uTgWeight = shaderInstanceGetUniformLocation(si, "tgWeight");
         p.uClip = shaderInstanceGetUniformLocation(si, "gl3ds_ClipFix");
+        p.uViewSel = shaderInstanceGetUniformLocation(si, "viewsel");
     }
 }
 

@@ -15,6 +15,7 @@ uniform mat4 proj;            // GL projection (the compiler applies the PICA cl
 uniform mat4 mv;
 uniform mat3 nrm;             // normal matrix
 uniform vec4 attrscale;       // x: color scale (1/255 for ubyte colors)
+uniform vec4 viewsel;         // view = eye * viewsel.x + viewsel.yzw (local / infinite viewer)
 uniform mat4 texmtx0;
 uniform mat4 texmtx1;
 uniform mat4 texmtx2;
@@ -46,6 +47,6 @@ void main() {
     v_tc2 = (texmtx2 * gen(2, intc2, inpos, eye, sph, refl, nn)).xy;
     v_color = inclr * attrscale.x;
     gl3ds_EyeNormal = n;
-    gl3ds_EyePosition = eye.xyz;
+    gl3ds_EyePosition = -(eye.xyz * viewsel.x + viewsel.yzw);   // the PICA view vector is -EyePosition
     gl_Position = proj * eye;
 }

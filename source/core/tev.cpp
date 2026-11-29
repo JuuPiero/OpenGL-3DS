@@ -82,81 +82,110 @@ int mapTevSource(GLenum src) {
     }
 }
 
-int tevLightingStages(const TevInput& in) {
-    if (!in.lighting) return 0;
-    switch (in.colorMaterial) {
-        case CM_AMBIENT_AND_DIFFUSE:
-        case CM_DIFFUSE:
-        case CM_AMBIENT:
-            return in.emissionNonZero ? 2 : 1;
-        case CM_EMISSION:
-            return 2;
-        default:
-            return 1;
-    }
-}
-
 // Lighting: PICA fragment lighting gives the primary (emission + ambient + diffuse) and the
-// secondary (specular) color; GL adds them before texturing (single color model).
-static int buildLighting(const TevInput& in, TevStage* st) {
-    TevStage& s = st[0];
-    tevStageInit(&s);
+// secondary (specular) color. GL adds them before texturing (single color model) or, with
+// GL_SEPARATE_SPECULAR_COLOR, adds the specular after the texture units (buildTev).
+// Color material: the light env runs with a white / zero material for the tracked terms and the
+// combiners multiply by the vertex color; ambient terms the env cannot separate from the
+// diffuse ones come as a constant computed on the CPU (TevInput::ambient).
+// Light colors above 1: the env colors are divided by lightScale and the last lighting stage
+// multiplies by it (x2 / x4).
+static int lightingPlan(const TevInput& in, TevStage* st) {
+    const bool sep = in.separateSpecular;
+    int n = 0;
+    auto stage = [&]() -> TevStage& { TevStage& s = st[n++]; tevStageInit(&s); return s; };
+    auto alphaMaterial = [&](TevStage& s) {
+        s.srcAlpha = tevTriple(SRC_CONSTANT, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR);
+        s.color = (s.color & 0x00FFFFFFu) | ((uint32_t)in.diffuseAlpha << 24);
+    };
+    auto alphaVertex = [&](TevStage& s) { s.srcAlpha = tevTriple(SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR); };
+    auto addSpecular = [&]() {
+        if (sep) return;
+        TevStage& s = stage();
+        s.srcRgb = tevTriple(SRC_PREVIOUS, SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR);
+        s.funcRgb = FN_ADD;
+    };
     switch (in.colorMaterial) {
-        case CM_NONE:
-            s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR);
-            s.funcRgb = FN_ADD;
-            s.srcAlpha = tevTriple(SRC_CONSTANT, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR);
-            s.color = (uint32_t)in.diffuseAlpha << 24;
-            return 1;
-        case CM_AMBIENT_AND_DIFFUSE:
-        case CM_DIFFUSE:
-        case CM_AMBIENT: {
-            // The light env runs with a white material for the tracked terms: lit * vertex color.
-            // Alpha = vertex alpha for DIFFUSE / AMBIENT_AND_DIFFUSE, the material's otherwise.
-            const bool alphaFromVertex = in.colorMaterial != CM_AMBIENT;
-            if (alphaFromVertex) {
-                s.srcAlpha = tevTriple(SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR);
-            } else {
-                s.srcAlpha = tevTriple(SRC_CONSTANT, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR);
-            }
-            if (!in.emissionNonZero) {
+        case CM_NONE: {
+            TevStage& s = stage();
+            if (sep) { s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, 0, 0); s.funcRgb = FN_REPLACE; }
+            else { s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR); s.funcRgb = FN_ADD; }
+            alphaMaterial(s);
+            break;
+        }
+        case CM_AMBIENT_AND_DIFFUSE: {
+            // (scene ambient + light ambient + diffuse) * vertex color [+ emission] [+ specular]
+            TevStage& s = stage();
+            alphaVertex(s);
+            if (!in.emissionNonZero && !sep) {
                 s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, SRC_PRIMARY_COLOR, SRC_FRAGMENT_SECONDARY);
                 s.funcRgb = FN_MULTIPLY_ADD;
-                s.color = (uint32_t)in.diffuseAlpha << 24;
-                return 1;
+            } else if (!in.emissionNonZero) {
+                s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, SRC_PRIMARY_COLOR, 0);
+                s.funcRgb = FN_MODULATE;
+            } else {
+                s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, SRC_PRIMARY_COLOR, SRC_CONSTANT);
+                s.funcRgb = FN_MULTIPLY_ADD;
+                s.color = in.emission & 0x00FFFFFFu;
+                addSpecular();
             }
+            break;
+        }
+        case CM_DIFFUSE: {
+            // diffuse * vertex color + (emission + ambient terms, constant) [+ specular]
+            TevStage& s = stage();
+            alphaVertex(s);
             s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, SRC_PRIMARY_COLOR, SRC_CONSTANT);
             s.funcRgb = FN_MULTIPLY_ADD;
-            s.color = (in.emission & 0x00FFFFFF) | ((uint32_t)in.diffuseAlpha << 24);
-            TevStage& s2 = st[1];
-            tevStageInit(&s2);
-            s2.srcRgb = tevTriple(SRC_PREVIOUS, SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR);
-            s2.funcRgb = FN_ADD;
-            return 2;
+            s.color = in.ambient & 0x00FFFFFFu;
+            addSpecular();
+            break;
+        }
+        case CM_AMBIENT: {
+            // vertex color * (scene + light ambient, constant) + diffuse [+ emission] [+ specular]
+            TevStage& s = stage();
+            alphaMaterial(s);
+            s.srcRgb = tevTriple(SRC_PRIMARY_COLOR, SRC_CONSTANT, SRC_FRAGMENT_PRIMARY);
+            s.funcRgb = FN_MULTIPLY_ADD;
+            s.color = (in.ambient & 0x00FFFFFFu) | ((uint32_t)in.diffuseAlpha << 24);
+            if (in.emissionNonZero) {
+                TevStage& e = stage();
+                e.srcRgb = tevTriple(SRC_PREVIOUS, SRC_CONSTANT, SRC_PRIMARY_COLOR);
+                e.funcRgb = FN_ADD;
+                e.color = in.emission & 0x00FFFFFFu;
+            }
+            addSpecular();
+            break;
         }
         case CM_EMISSION: {
-            // emission = vertex color (the light env's emission is zero): primary + vertex color,
-            // then + specular (the ADD function takes two terms).
+            // emission = vertex color (the env's emission is zero)
+            TevStage& s = stage();
             s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR);
             s.funcRgb = FN_ADD;
-            s.srcAlpha = tevTriple(SRC_CONSTANT, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR);
-            s.color = (uint32_t)in.diffuseAlpha << 24;
-            TevStage& s2 = st[1];
-            tevStageInit(&s2);
-            s2.srcRgb = tevTriple(SRC_PREVIOUS, SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR);
-            s2.funcRgb = FN_ADD;
-            return 2;
+            alphaMaterial(s);
+            addSpecular();
+            break;
         }
-        case CM_SPECULAR:
-            // specular * vertex color + primary
-            s.srcRgb = tevTriple(SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR, SRC_FRAGMENT_PRIMARY);
-            s.funcRgb = FN_MULTIPLY_ADD;
-            s.srcAlpha = tevTriple(SRC_CONSTANT, SRC_PRIMARY_COLOR, SRC_PRIMARY_COLOR);
-            s.color = (uint32_t)in.diffuseAlpha << 24;
-            return 1;
+        case CM_SPECULAR: {
+            TevStage& s = stage();
+            if (sep) { s.srcRgb = tevTriple(SRC_FRAGMENT_PRIMARY, 0, 0); s.funcRgb = FN_REPLACE; }
+            else { s.srcRgb = tevTriple(SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR, SRC_FRAGMENT_PRIMARY); s.funcRgb = FN_MULTIPLY_ADD; }
+            alphaMaterial(s);
+            break;
+        }
     }
-    return 1;
+    if (in.lightScale == 2) st[n - 1].scaleRgb = SCALE_2;
+    else if (in.lightScale >= 4) st[n - 1].scaleRgb = SCALE_4;
+    return n;
 }
+
+int tevLightingStages(const TevInput& in) {
+    if (!in.lighting) return 0;
+    TevStage tmp[6];
+    return lightingPlan(in, tmp);
+}
+
+static int buildLighting(const TevInput& in, TevStage* st) { return lightingPlan(in, st); }
 
 // GL_REPLACE / MODULATE / DECAL / BLEND / ADD for a texture base format (GL ES 1.1 tables
 // 3.15 / 3.16). `prev` is where Cp / Ap come from, `tex` the unit's texture.
@@ -277,6 +306,18 @@ void buildTev(const TevInput& in, TevProgram* out) {
         if (ui.env->mode == GL_COMBINE) buildCombine(*ui.env, prev, prim, tex, s);
         else buildClassic(ui.env->mode, ui.baseFormat, prev, tex, ui.env->envColor, s);
         n++;
+    }
+    if (in.lighting && in.separateSpecular && n < 6) {
+        // GL_SEPARATE_SPECULAR_COLOR: the specular is added to the textured color
+        TevStage& s = out->stages[n++];
+        tevStageInit(&s);
+        if (in.colorMaterial == CM_SPECULAR) {
+            s.srcRgb = tevTriple(SRC_FRAGMENT_SECONDARY, SRC_PRIMARY_COLOR, SRC_PREVIOUS);
+            s.funcRgb = FN_MULTIPLY_ADD;
+        } else {
+            s.srcRgb = tevTriple(SRC_PREVIOUS, SRC_FRAGMENT_SECONDARY, SRC_PREVIOUS);
+            s.funcRgb = FN_ADD;
+        }
     }
     if (n == 0) {
         // no lighting, no texture: the vertex color

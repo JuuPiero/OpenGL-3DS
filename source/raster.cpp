@@ -65,15 +65,15 @@ void glDepthFunc(GLenum func) {
 void glStencilFunc(GLenum func, GLint ref, GLuint mask) {
     flushPending();
     if (mapCompareFunc(func) < 0) { GL3DS_ERR(GL_INVALID_ENUM); return; }
-    G.stencilFunc = func;
-    G.stencilRef = ref < 0 ? 0 : (ref > 255 ? 255 : ref);
-    G.stencilValueMask = mask & 0xFF;
+    G.stencilFunc = G.stencilBackFunc = func;
+    G.stencilRef = G.stencilBackRef = ref < 0 ? 0 : (ref > 255 ? 255 : ref);
+    G.stencilValueMask = G.stencilBackValueMask = mask & 0xFF;
     markDirty(D_STENCIL);
 }
 
 void glStencilMask(GLuint mask) {
     flushPending();
-    G.stencilWriteMask = mask & 0xFF;
+    G.stencilWriteMask = G.stencilBackWriteMask = mask & 0xFF;
     markDirty(D_STENCIL);
 }
 
@@ -83,7 +83,9 @@ void glStencilOp(GLenum fail, GLenum zfail, GLenum zpass) {
         GL3DS_ERR(GL_INVALID_ENUM);
         return;
     }
-    G.stencilFail = fail; G.stencilZFail = zfail; G.stencilZPass = zpass;
+    G.stencilFail = G.stencilBackFail = fail;
+    G.stencilZFail = G.stencilBackZFail = zfail;
+    G.stencilZPass = G.stencilBackZPass = zpass;
     markDirty(D_STENCIL);
 }
 
@@ -169,6 +171,65 @@ void glPointSize(GLfloat size) {
     flushPending();
     if (size <= 0.0f) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     G.pointSize = size;
+}
+
+}  // extern "C"
+
+extern "C" {
+
+void glStencilFuncSeparate(GLenum face, GLenum func, GLint ref, GLuint mask) {
+    flushPending();
+    if (mapCompareFunc(func) < 0 || (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK)) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    GLint r = ref < 0 ? 0 : (ref > 255 ? 255 : ref);
+    if (face != GL_BACK) { G.stencilFunc = func; G.stencilRef = r; G.stencilValueMask = mask & 0xFF; }
+    if (face != GL_FRONT) { G.stencilBackFunc = func; G.stencilBackRef = r; G.stencilBackValueMask = mask & 0xFF; }
+    markDirty(D_STENCIL);
+}
+
+void glStencilOpSeparate(GLenum face, GLenum fail, GLenum zfail, GLenum zpass) {
+    flushPending();
+    if (mapStencilOp(fail) < 0 || mapStencilOp(zfail) < 0 || mapStencilOp(zpass) < 0 ||
+        (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK)) {
+        GL3DS_ERR(GL_INVALID_ENUM);
+        return;
+    }
+    if (face != GL_BACK) { G.stencilFail = fail; G.stencilZFail = zfail; G.stencilZPass = zpass; }
+    if (face != GL_FRONT) { G.stencilBackFail = fail; G.stencilBackZFail = zfail; G.stencilBackZPass = zpass; }
+    markDirty(D_STENCIL);
+}
+
+void glStencilMaskSeparate(GLenum face, GLuint mask) {
+    flushPending();
+    if (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    if (face != GL_BACK) G.stencilWriteMask = mask & 0xFF;
+    if (face != GL_FRONT) G.stencilBackWriteMask = mask & 0xFF;
+    markDirty(D_STENCIL);
+}
+
+void glClipPlanef(GLenum plane, const GLfloat* eq) {
+    flushPending();
+    int i = (int)plane - GL_CLIP_PLANE0;
+    if (i < 0 || i > 5) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    // GL keeps the plane in eye space: multiplied by the inverse modelview at this call
+    Mat4 inv;
+    if (!mat4Invert(G.mvStack[G.mvDepth], inv)) inv = Mat4::identity();
+    for (int k = 0; k < 4; k++) {
+        float s = 0;
+        for (int j = 0; j < 4; j++) s += eq[j] * inv.at(j, k);
+        G.clipPlane[i][k] = s;
+    }
+    markDirty(D_CULL);
+}
+
+void glClipPlane(GLenum plane, const GLdouble* eq) {
+    float f[4] = {(float)eq[0], (float)eq[1], (float)eq[2], (float)eq[3]};
+    glClipPlanef(plane, f);
+}
+
+void glGetClipPlanef(GLenum plane, GLfloat* eq) {
+    int i = (int)plane - GL_CLIP_PLANE0;
+    if (i < 0 || i > 5) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    memcpy(eq, G.clipPlane[i], 16);
 }
 
 }  // extern "C"

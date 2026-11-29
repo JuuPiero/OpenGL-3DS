@@ -75,16 +75,59 @@ static void applyBlend() {
 }
 
 static void applyStencil() {
+    if (G.facePass == 2) {
+        C3D_StencilTest(G.stencilTest, (GPU_TESTFUNC)mapCompareFunc(G.stencilBackFunc), G.stencilBackRef, (int)G.stencilBackValueMask,
+                        (int)G.stencilBackWriteMask);
+        C3D_StencilOp((GPU_STENCILOP)mapStencilOp(G.stencilBackFail), (GPU_STENCILOP)mapStencilOp(G.stencilBackZFail),
+                      (GPU_STENCILOP)mapStencilOp(G.stencilBackZPass));
+        return;
+    }
     C3D_StencilTest(G.stencilTest, (GPU_TESTFUNC)mapCompareFunc(G.stencilFunc), G.stencilRef, (int)G.stencilValueMask,
                     (int)G.stencilWriteMask);
     C3D_StencilOp((GPU_STENCILOP)mapStencilOp(G.stencilFail), (GPU_STENCILOP)mapStencilOp(G.stencilZFail),
                   (GPU_STENCILOP)mapStencilOp(G.stencilZPass));
 }
 
+// GL_CLIP_PLANE0..5: the PICA has one user clip plane (clip space): the first enabled one.
+static uint32_t f24(float f) {
+    uint32_t i;
+    memcpy(&i, &f, 4);
+    uint32_t sign = i >> 31, mant = i & 0x7FFFFF;
+    int exp = (int)((i >> 23) & 0xFF);
+    if (exp == 0) return sign << 23;
+    exp = exp - 127 + 63;
+    if (exp <= 0) return sign << 23;
+    if (exp >= 0x7F) return (sign << 23) | (0x7Fu << 16);
+    return (sign << 23) | ((uint32_t)exp << 16) | (mant >> 7);
+}
+static void applyClipPlane() {
+    int k = -1;
+    bool user = G.program && G.program->linked;
+    if (!user)
+        for (int i = 0; i < 6 && k < 0; i++) if (G.clipPlaneEnabled[i]) k = i;
+    if (k < 0) { GPUCMD_AddWrite(GPUREG_FRAGOP_CLIP, 0); return; }
+    // eye-space plane -> PICA clip space: p_clip = p_eye * inverse(fix * projection)
+    Mat4 proj, inv;
+    mat4Mul(proj, picaClipFix(G.curRotated), G.projStack[G.projDepth]);
+    if (!mat4Invert(proj, inv)) { GPUCMD_AddWrite(GPUREG_FRAGOP_CLIP, 0); return; }
+    float c[4];
+    for (int j = 0; j < 4; j++) {
+        float s = 0;
+        for (int r = 0; r < 4; r++) s += G.clipPlane[k][r] * inv.at(r, j);
+        c[j] = s;
+    }
+    u32 data[4] = {f24(c[0]), f24(c[1]), f24(c[2]), f24(c[3])};
+    GPUCMD_AddWrite(GPUREG_FRAGOP_CLIP, 1);
+    GPUCMD_AddIncrementalWrites(GPUREG_FRAGOP_CLIP_DATA0, data, 4);
+}
+
 static void applyCull() {
     GPU_CULLMODE m = GPU_CULL_NONE;
-    if (G.cullFace && G.cullMode != GL_FRONT_AND_BACK) {
-        bool cullCW = (G.cullMode == GL_BACK) == (G.frontFace == GL_CCW);
+    GLenum mode = G.cullMode;
+    bool on = G.cullFace && mode != GL_FRONT_AND_BACK;
+    if (G.facePass) { on = true; mode = G.facePass == 1 ? GL_BACK : GL_FRONT; }   // two-pass draws
+    if (on) {
+        bool cullCW = (mode == GL_BACK) == (G.frontFace == GL_CCW);
         m = cullCW ? GPU_CULL_BACK_CCW : GPU_CULL_FRONT_CCW;
     }
     C3D_CullFace(m);
@@ -107,6 +150,10 @@ void uploadFFMatrices() {
     Mat4 proj;
     if (p.glsl) proj = G.projStack[G.projDepth];   // the GLSL-built variant applies the clip fix itself
     else mat4Mul(proj, picaClipFix(G.curRotated), G.projStack[G.projDepth]);
+    if (p.uViewSel >= 0) {
+        if (G.lightModelLocalViewer) C3D_FVUnifSet(GPU_VERTEX_SHADER, p.uViewSel, -1.0f, 0.0f, 0.0f, 0.0f);
+        else C3D_FVUnifSet(GPU_VERTEX_SHADER, p.uViewSel, 0.0f, 0.0f, 0.0f, 1.0f);
+    }
     if (p.uClip >= 0) {
         C3D_FVec* c = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uClip, 1);
         if (G.curRotated) { c->x = 0; c->y = 0; c->z = 1; c->w = -1; }
@@ -341,10 +388,14 @@ static void applyTexEnv() {
         TevInput in;
         in.lighting = G.lighting;
         in.colorMaterial = G.lighting ? colorMaterialMode() : CM_NONE;
-        float e[4] = {G.material.emission[0], G.material.emission[1], G.material.emission[2], 1.0f};
-        in.emission = packABGR8(e);
+        LightingParams lp;
+        lightingParams(&lp);
+        in.emission = lp.emission;
         in.emissionNonZero = (in.emission & 0xFFFFFF) != 0;
-        in.diffuseAlpha = clampUnorm8(G.material.diffuse[3]);
+        in.ambient = lp.ambient;
+        in.lightScale = (uint8_t)lp.s;
+        in.separateSpecular = G.separateSpecular;
+        in.diffuseAlpha = clampUnorm8((G.facePass == 2 ? G.backMaterial : G.material).diffuse[3]);
         in.unitCount = 0;
         for (int u = 0; u < 3; u++) {
             if (!(units & (1 << u))) continue;
@@ -419,6 +470,7 @@ void validate() {
     if (d & (D_ALPHATEST | D_PROGRAM)) applyAlphaTest();
     if (d & D_STENCIL) applyStencil();
     if (d & D_CULL) applyCull();
+    if (d & (D_MATRICES | D_PROGRAM | D_FRAMEBUFFER | D_VIEWPORT | D_CULL)) applyClipPlane();
     if (!user && (d & D_MATRICES)) uploadFFMatrices();
     if (user && (d & D_UNIFORMS)) uploadUserUniforms();
     if (d & (D_TEXENV | D_TEXTURES | D_LIGHTING | D_PROGRAM)) applyTexEnv();

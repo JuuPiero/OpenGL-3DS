@@ -50,7 +50,7 @@ void distanceAttenuationTable(float data[512], float kc, float kl, float kq, flo
         range = (256.0f - kc) / kl;
     }
     if (!(range >= 1.0f)) range = 1.0f;
-    if (range > 1024.0f) range = 1024.0f;
+    if (range > 65536.0f) range = 65536.0f;   // the LUT input is distance * scale: far ranges just get coarser
     *scale = 1.0f / range;
     *bias = 0.0f;
     std::memset(data, 0, sizeof(float) * 512);

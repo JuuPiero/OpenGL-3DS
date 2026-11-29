@@ -8,6 +8,9 @@ namespace gl3ds {
 
 static inline float c01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
+// material of the current pass (back pass of a two-sided draw: the back material)
+static const MaterialState& curMaterial() { return G.facePass == 2 ? G.backMaterial : G.material; }
+
 static ColorMaterialMode cmMode() {
     if (!G.colorMaterial) return CM_NONE;
     switch (G.colorMaterialMode) {
@@ -26,6 +29,54 @@ static void setBGR(float out[3], const float c[4], float scale = 1.0f) {
     out[2] = c01(c[0] * scale);
 }
 
+// Light colors above 1 (scales of the light and material colors, see TevInput::lightScale),
+// the color-material ambient constants and the emission constant for the combiners.
+static float maxc(const float* c) { float m = c[0] > c[1] ? c[0] : c[1]; return m > c[2] ? m : c[2]; }
+static float scaleFor(float m) { return m <= 1.0f ? 1.0f : m <= 2.0f ? 2.0f : 4.0f; }
+static float lightK(const LightState& s) {
+    bool positional = s.position[3] != 0.0f;
+    bool attenuated = positional && !s.customDA && (s.att[1] != 0.0f || s.att[2] != 0.0f);
+    return (positional && !attenuated && !s.customDA && s.att[0] > 0.0f) ? 1.0f / s.att[0] : 1.0f;
+}
+void lightingParams(LightingParams* out) {
+    const MaterialState& m = curMaterial();
+    float ml = maxc(G.lightModelAmbient);
+    for (int i = 0; i < 8; i++) {
+        if (!G.lightEnabled[i]) continue;
+        const LightState& s = G.lights[i];
+        float k = lightK(s);
+        float v = maxc(s.ambient) * k;
+        if (maxc(s.diffuse) * k > v) v = maxc(s.diffuse) * k;
+        if (maxc(s.specular) * k > v) v = maxc(s.specular) * k;
+        if (v > ml) ml = v;
+    }
+    float mm = maxc(m.ambient);
+    if (maxc(m.diffuse) > mm) mm = maxc(m.diffuse);
+    if (maxc(m.specular) > mm) mm = maxc(m.specular);
+    out->sl = scaleFor(ml);
+    out->sm = scaleFor(mm);
+    float s = out->sl * out->sm;
+    if (s > 4.0f) s = 4.0f;
+    if (maxc(m.emission) > s) s = scaleFor(maxc(m.emission));
+    out->s = s;
+    // ambient sums for color material (positional light ambient taken unattenuated)
+    float amb[3] = {G.lightModelAmbient[0], G.lightModelAmbient[1], G.lightModelAmbient[2]};
+    for (int i = 0; i < 8; i++) {
+        if (!G.lightEnabled[i]) continue;
+        float k = lightK(G.lights[i]);
+        for (int c = 0; c < 3; c++) amb[c] += G.lights[i].ambient[c] * k;
+    }
+    ColorMaterialMode cm = cmMode();
+    float a[4] = {0, 0, 0, 1};
+    for (int c = 0; c < 3; c++) {
+        if (cm == CM_DIFFUSE) a[c] = (m.emission[c] + m.ambient[c] * amb[c]) / s;
+        else a[c] = amb[c] / s;
+    }
+    out->ambient = packABGR8(a);
+    float e[4] = {m.emission[0] / s, m.emission[1] / s, m.emission[2] / s, 1.0f};
+    out->emission = packABGR8(e);
+}
+
 void uploadLighting() {
     PicaLights& pl = G.pl;
     if (!lightingActive()) {
@@ -36,19 +87,24 @@ void uploadLighting() {
     const ColorMaterialMode cm = cmMode();
     static const float white[4] = {1, 1, 1, 1};
     static const float black[4] = {0, 0, 0, 1};
+    LightingParams lp;
+    lightingParams(&lp);
+    const float ism = 1.0f / lp.sm, isl = 1.0f / lp.sl;
     C3D_Material m;
-    const MaterialState& ms = G.material;
-    const bool trackAmbient = cm == CM_AMBIENT_AND_DIFFUSE || cm == CM_AMBIENT || cm == CM_DIFFUSE;
-    const bool trackDiffuse = cm == CM_AMBIENT_AND_DIFFUSE || cm == CM_DIFFUSE || cm == CM_AMBIENT;
-    setBGR(m.ambient, trackAmbient && cm != CM_DIFFUSE ? white : ms.ambient);
-    setBGR(m.diffuse, trackDiffuse && cm != CM_AMBIENT ? white : ms.diffuse);
-    setBGR(m.specular0, cm == CM_SPECULAR ? white : ms.specular);
+    const MaterialState& ms = curMaterial();
+    // tracked terms: white (multiplied by the vertex color in the combiners) or zero (constant)
+    const float* amb = cm == CM_AMBIENT_AND_DIFFUSE ? white : (cm == CM_DIFFUSE || cm == CM_AMBIENT) ? black : ms.ambient;
+    const float* dif = (cm == CM_AMBIENT_AND_DIFFUSE || cm == CM_DIFFUSE) ? white : ms.diffuse;
+    setBGR(m.ambient, amb, ism);
+    setBGR(m.diffuse, dif, ism);
+    setBGR(m.specular0, cm == CM_SPECULAR ? white : ms.specular, ism);
     setBGR(m.specular1, black);
     // with color material the emission is added by the combiners (it must not be multiplied
     // by the vertex color)
-    setBGR(m.emission, (trackAmbient || cm == CM_EMISSION) ? black : ms.emission);
+    bool envEmission = cm == CM_NONE || cm == CM_SPECULAR;
+    setBGR(m.emission, envEmission ? ms.emission : black, 1.0f / lp.s);
     C3D_LightEnvMaterial(&pl.env, &m);
-    C3D_LightEnvAmbient(&pl.env, c01(G.lightModelAmbient[0]), c01(G.lightModelAmbient[1]), c01(G.lightModelAmbient[2]));
+    C3D_LightEnvAmbient(&pl.env, c01(G.lightModelAmbient[0] * isl), c01(G.lightModelAmbient[1] * isl), c01(G.lightModelAmbient[2] * isl));
 
     if (ms.customLut) {
         if (pl.specCustomKey != ms.lutVersion + 1) {
@@ -95,8 +151,7 @@ void uploadLighting() {
         const bool positional = s.position[3] != 0.0f;
         const bool attenuated = positional && !s.customDA && (s.att[1] != 0.0f || s.att[2] != 0.0f);
         // a constant attenuation alone scales the colors
-        float k = 1.0f;
-        if (positional && !attenuated && !s.customDA && s.att[0] > 0.0f) k = 1.0f / s.att[0];
+        float k = lightK(s) * isl;   // constant attenuation and the light color scale
         C3D_LightAmbient(L, c01(s.ambient[0] * k), c01(s.ambient[1] * k), c01(s.ambient[2] * k));
         C3D_LightDiffuse(L, c01(s.diffuse[0] * k), c01(s.diffuse[1] * k), c01(s.diffuse[2] * k));
         C3D_LightSpecular0(L, c01(s.specular[0] * k), c01(s.specular[1] * k), c01(s.specular[2] * k));
@@ -250,8 +305,8 @@ void glLightModelfv(GLenum pname, const GLfloat* p) {
     switch (pname) {
         case GL_LIGHT_MODEL_AMBIENT: memcpy(G.lightModelAmbient, p, 16); break;
         case GL_LIGHT_MODEL_TWO_SIDE: G.lightModelTwoSide = p[0] != 0.0f; break;
-        case GL_LIGHT_MODEL_LOCAL_VIEWER: return;      // the PICA always uses a local viewer
-        case GL_LIGHT_MODEL_COLOR_CONTROL: return;     // single color (specular added before texturing)
+        case GL_LIGHT_MODEL_LOCAL_VIEWER: G.lightModelLocalViewer = p[0] != 0.0f; markDirty(D_MATRICES); break;
+        case GL_LIGHT_MODEL_COLOR_CONTROL: G.separateSpecular = (GLenum)p[0] == GL_SEPARATE_SPECULAR_COLOR; markDirty(D_TEXENV); break;
         default: GL3DS_ERR(GL_INVALID_ENUM); return;
     }
     markDirty(D_LIGHTING);
@@ -264,11 +319,18 @@ void glLightModelf(GLenum pname, GLfloat param) {
 
 void glLightModeli(GLenum pname, GLint param) { glLightModelf(pname, (float)param); }
 
+static void materialSet(GLenum face, GLenum pname, const GLfloat* p);
+
 void glMaterialfv(GLenum face, GLenum pname, const GLfloat* p) {
     flushPending();
     if (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK) { GL3DS_ERR(GL_INVALID_ENUM); return; }
-    if (face == GL_BACK) return;  // one material on the PICA: back-only settings are ignored
-    MaterialState& m = G.material;
+    if (face == GL_FRONT || face == GL_FRONT_AND_BACK) materialSet(GL_FRONT, pname, p);
+    if (face == GL_BACK || face == GL_FRONT_AND_BACK) materialSet(GL_BACK, pname, p);
+    if (face == GL_BACK) G.backMaterialSet = true;
+}
+
+static void materialSet(GLenum face, GLenum pname, const GLfloat* p) {
+    MaterialState& m = face == GL_BACK ? G.backMaterial : G.material;
     switch (pname) {
         case GL_AMBIENT: memcpy(m.ambient, p, 16); break;
         case GL_DIFFUSE: memcpy(m.diffuse, p, 16); markDirty(D_TEXENV); break;  // alpha feeds the combiners
