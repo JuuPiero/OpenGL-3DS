@@ -251,7 +251,7 @@ GLAPI void GLAPIENTRY glGenerateMipmap(GLenum target);
 /* GL_3DS_texture_combiners: direct access to the six PICA texture combiner (TEV) stages.      */
 /* Used when a program is current (programmable path), or for the fixed-function path when   */
 /* glEnable(GL_TEXTURE_COMBINERS_3DS) is set. Texture units are sampled when a combiner source */
-/* names them (GL_TEXTURE0..2, or GL_TEXTURE3_3DS = procedural texture, not implemented).      */
+/* names them (GL_TEXTURE0..2, or GL_TEXTURE3 = the procedural texture unit, GL_3DS_procedural_texture). */
 /* ------------------------------------------------------------------------------------------ */
 #define GL_TEXTURE_COMBINERS_3DS          0x9A40  /* glEnable cap */
 /* channel argument */
@@ -309,6 +309,50 @@ GLAPI void GLAPIENTRY glLightLut3DS(GLenum light, GLenum lut, const GLfloat* val
  * With a custom table the specular term is not clamped to the lit side (N.L > 0), which allows
  * toon ramps over L.N. values = NULL goes back to GL_SHININESS. */
 GLAPI void GLAPIENTRY glMaterialLut3DS(GLenum input, const GLfloat* values);
+
+/* ------------------------------------------------------------------------------------------ */
+/* GL_3DS_procedural_texture: the PICA's procedural texture unit (texture unit 3). A texel is    */
+/* color_lut( rgb_map( F(u', v') ) ) where u', v' are the texture coordinates of set N after  */
+/* noise, shift and clamp, F a map function and the maps 128-entry tables. The fixed pipeline  */
+/* modulates the result after the texture units while GL_PROCEDURAL_TEXTURE_3DS is enabled;   */
+/* custom combiners name it GL_TEXTURE3.                                                       */
+/* ------------------------------------------------------------------------------------------ */
+#define GL_PROCEDURAL_TEXTURE_3DS         0x9A60  /* glEnable cap */
+#define GL_PROCTEX_COORD_3DS              0x9A61  /* texcoord set 0..2 (default 0) */
+#define GL_PROCTEX_CLAMP_U_3DS            0x9A62  /* GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, */
+#define GL_PROCTEX_CLAMP_V_3DS            0x9A63  /*   GL_CLAMP_TO_ZERO_3DS, GL_PULSE_3DS */
+#define GL_PROCTEX_RGB_FUNC_3DS           0x9A64  /* map function (GL_PROCTEX_U_3DS...) */
+#define GL_PROCTEX_ALPHA_FUNC_3DS         0x9A65  /* used when GL_PROCTEX_ALPHA_SEPARATE_3DS */
+#define GL_PROCTEX_ALPHA_SEPARATE_3DS     0x9A66
+#define GL_PROCTEX_SHIFT_U_3DS            0x9A67  /* GL_NONE, GL_PROCTEX_ODD_3DS, GL_PROCTEX_EVEN_3DS */
+#define GL_PROCTEX_SHIFT_V_3DS            0x9A68
+#define GL_PROCTEX_FILTER_3DS             0x9A69  /* GL_NEAREST, GL_LINEAR (color table) */
+#define GL_CLAMP_TO_ZERO_3DS              0x9A6A
+#define GL_PULSE_3DS                      0x9A6B
+#define GL_PROCTEX_ODD_3DS                0x9A6C
+#define GL_PROCTEX_EVEN_3DS               0x9A6D
+/* map functions */
+#define GL_PROCTEX_U_3DS                  0x9A70
+#define GL_PROCTEX_U2_3DS                 0x9A71
+#define GL_PROCTEX_V_3DS                  0x9A72
+#define GL_PROCTEX_V2_3DS                 0x9A73
+#define GL_PROCTEX_ADD_3DS                0x9A74  /* (u + v) / 2 */
+#define GL_PROCTEX_ADD2_3DS               0x9A75  /* (u^2 + v^2) / 2 */
+#define GL_PROCTEX_SQRT2_3DS              0x9A76  /* sqrt(u^2 + v^2) */
+#define GL_PROCTEX_MIN_3DS                0x9A77
+#define GL_PROCTEX_MAX_3DS                0x9A78
+#define GL_PROCTEX_RMAX_3DS               0x9A79
+/* tables (glProcTexLut3DS) */
+#define GL_PROCTEX_NOISE_LUT_3DS          0x9A7A
+#define GL_PROCTEX_RGB_MAP_LUT_3DS        0x9A7B
+#define GL_PROCTEX_ALPHA_MAP_LUT_3DS      0x9A7C
+GLAPI void GLAPIENTRY glProcTexParameteri3DS(GLenum pname, GLint param);
+/* coord: GL_S, GL_T or GL_PROCTEX_COORD_3DS (both); amplitude 0 disables the noise of a coordinate */
+GLAPI void GLAPIENTRY glProcTexNoise3DS(GLenum coord, GLfloat amplitude, GLfloat frequency, GLfloat phase);
+/* 129 values in 0..1 (f(0), f(1/128) .. f(1)) */
+GLAPI void GLAPIENTRY glProcTexLut3DS(GLenum lut, const GLfloat* values);
+/* n RGBA colors (n <= 256, floats 0..1): the color table indexed by the RGB map */
+GLAPI void GLAPIENTRY glProcTexColorTable3DS(GLsizei n, const GLfloat* rgba);
 
 #ifdef __cplusplus
 }

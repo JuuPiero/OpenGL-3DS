@@ -232,6 +232,15 @@ struct PicaLights {
     int clampHighlights = -1;
 };
 
+// GL_3DS_procedural_texture (proctex.cpp)
+struct ProcTexState {
+    bool enabled = false, initialized = false, bound = false, dirty = true;
+    int coord = 0, width = 256;
+    C3D_ProcTex pt;
+    C3D_ProcTexLut lut[3];
+    C3D_ProcTexColorLut colorLut;
+};
+
 struct CombinerState {
     int stages = 1;
     TevStage st[6];
@@ -382,6 +391,7 @@ struct Context {
     } texGen[3];
     TexEnvState texEnv[3];
     CombinerState combiners;
+    ProcTexState procTex;
 
     // arrays / buffers
     ArrayState arrays[6];                // ATTR_POS .. ATTR_TC2 (fixed function)
@@ -473,6 +483,9 @@ bool lightingActive();
 TextureObj* unitTexture(int u);
 TextureObj* ffUnitTexture(int u);
 bool texGenActive();
+void applyProcTex(bool active);
+bool procTexActive();
+uint8_t texcoordUnits();               // texture coordinate sets the draw must provide
 void uploadLighting();
 void uploadFog();
 

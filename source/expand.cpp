@@ -458,7 +458,7 @@ void setup() {
     C.proj = G.projStack[G.projDepth];
     mat4NormalMatrix(C.mv, C.nrm);
     C.lit = G.lighting || texGenActive();   // normals needed (lighting, sphere / reflection / normal maps)
-    C.units = usedTextureUnits();
+    C.units = texcoordUnits();
     C.vx = (float)G.viewport[0];
     C.vy = (float)G.viewport[1];
     C.vw = (float)(G.viewport[2] > 0 ? G.viewport[2] : 1);

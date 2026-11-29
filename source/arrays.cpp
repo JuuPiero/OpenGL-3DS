@@ -213,7 +213,7 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
     if (!user) {
         if (!G.arrays[ATTR_POS].enabled) return;
         nregs = 6;
-        uint8_t units = usedTextureUnits();
+        uint8_t units = texcoordUnits();
         for (int r = 0; r < 6; r++) {
             bool use = r == ATTR_POS || r == ATTR_COLOR || (r == ATTR_NORMAL && (G.lighting || texGenActive())) ||
                        (r >= ATTR_TC0 && (units & (1 << (r - ATTR_TC0))));

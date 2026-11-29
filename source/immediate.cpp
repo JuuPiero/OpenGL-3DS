@@ -73,7 +73,7 @@ void glBegin(GLenum mode) {
     if (mode > GL_POLYGON) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     if (!G.initialized) return;
     uint8_t layout = (G.lighting || texGenActive()) ? 1 : 0;
-    layout |= (uint8_t)(usedTextureUnits() << 1);
+    layout |= (uint8_t)(texcoordUnits() << 1);
     uint16_t stride = 16 + 4 + ((layout & 1) ? 12 : 0);
     for (int u = 0; u < 3; u++)
         if (layout & (2 << u)) stride += u == 0 ? 12 : 8;

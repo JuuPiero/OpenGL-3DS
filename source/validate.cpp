@@ -354,6 +354,13 @@ static void applyTexEnv() {
             ui.env = &G.texEnv[u];
         }
         buildTev(in, &prog);
+        // GL_3DS_procedural_texture: modulate by texture unit 3 after the units
+        if (G.procTex.enabled && prog.count < 6) {
+            TevStage& s = prog.stages[prog.count++];
+            tevStageInit(&s);
+            s.srcRgb = s.srcAlpha = tevTriple(pica::SRC_TEXTURE3, pica::SRC_PREVIOUS, pica::SRC_PREVIOUS);
+            s.funcRgb = s.funcAlpha = pica::FN_MODULATE;
+        }
     }
     for (int i = 0; i < 6; i++) {
         const TevStage& s = prog.stages[i];
@@ -383,6 +390,8 @@ static void applyTexEnv() {
         g_lastBufColor = bufColor;
     }
     g_usedUnits = units;
+    // procedural texture unit: fixed pipeline when enabled, custom combiners naming GL_TEXTURE3
+    applyProcTex(procTexActive());
 }
 
 static void applyTextures() {
@@ -419,4 +428,22 @@ void validate() {
     G.dirty = 0;
 }
 
+}  // namespace gl3ds
+
+namespace gl3ds {
+bool procTexActive() {
+    if (glslFs()) return false;
+    bool custom = (G.program && G.program->linked) || G.texCombiners;
+    if (!custom) return G.procTex.enabled;
+    for (int i = 0; i < G.combiners.stages; i++)
+        for (int k = 0; k < 3; k++)
+            if (((G.combiners.st[i].srcRgb >> (4 * k)) & 0xF) == pica::SRC_TEXTURE3 || ((G.combiners.st[i].srcAlpha >> (4 * k)) & 0xF) == pica::SRC_TEXTURE3)
+                return true;
+    return false;
+}
+uint8_t texcoordUnits() {
+    uint8_t m = usedTextureUnits();
+    if (procTexActive()) m |= (uint8_t)(1u << G.procTex.coord);
+    return m;
+}
 }  // namespace gl3ds
