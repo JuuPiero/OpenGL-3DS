@@ -668,6 +668,7 @@ void glLinkProgram(GLuint program) {
         uint32_t hf = hasFs ? sourceHash(p->fs->source, p->fs->sourceLen) : 0;
         if (const gl3dsBakedProgram* b = findBaked(hv, hf, false, !hasFs)) {
             if (!loadContainer(p, b->data, b->size)) return;
+            G.stats.glslBaked++;
             setProgramLogConst(p, "");
             programLinked(p);
             return;
@@ -689,6 +690,7 @@ void glLinkProgram(GLuint program) {
         bool ok = loadContainer(p, ctr, (uint32_t)size);
         free(ctr);
         if (!ok) return;
+        G.stats.glslCompiled++;
         programLinked(p);
 #else
         setProgramLogConst(p, "this Opengl3DS build has no GLSL compiler (GL3DS_NO_GLSL_COMPILER)");

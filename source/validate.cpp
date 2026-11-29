@@ -459,6 +459,12 @@ static void applyTexEnv() {
         g_lastBufA = prog.bufferWriteAlpha;
     }
     uint32_t bufColor = gfs ? gfs->bufColor : custom ? G.combiners.bufColor : 0xFFFFFFFFu;
+    if (gfs) {
+        const glsl::CtrNode* nodes = (const glsl::CtrNode*)((const uint8_t*)G.program->hdr + G.program->hdr->nodesOff);
+        for (int l = 0; l < 4; l++)
+            if (gfs->bufNode[l] >= 0)
+                bufColor = (bufColor & ~(0xFFu << (8 * l))) | ((uint32_t)unorm8(glsl::ctrEvalNode(nodes, gfs->bufNode[l], G.program->fsSlots)) << (8 * l));
+    }
     if (bufColor != g_lastBufColor) {
         C3D_TexEnvBufColor(bufColor);
         g_lastBufColor = bufColor;

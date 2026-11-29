@@ -147,6 +147,7 @@ static void dumpContainer(const uint8_t* c) {
     }
     for (int u = 0; u < 4; u++)
         if (h->fs.units[u].kind) std::printf("  unit %d: %s kind %d coords %d\n", u, str + U[h->fs.units[u].uniform].name, h->fs.units[u].kind, h->fs.units[u].coord);
+    std::printf("  buffer color %08x nodes %d %d %d %d\n", (unsigned)h->fs.bufColor, h->fs.bufNode[0], h->fs.bufNode[1], h->fs.bufNode[2], h->fs.bufNode[3]);
     if (h->fs.alphaTest) std::printf("  alpha test func %d ref %g node %d\n", h->fs.alphaFunc, h->fs.alphaRef, h->fs.alphaRefNode);
     if (h->fs.flags & FS_LIGHTING) std::printf("  uses fragment lighting\n");
 }

@@ -535,7 +535,12 @@ static float clamp01(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 static void tevRun(const CtrHeader* h, const float slots[96][4], const TevIn& in, float out[4], bool* kept) {
     const CtrNode* nodes = (const CtrNode*)((const uint8_t*)h + h->nodesOff);
     float prev[4] = {0, 0, 0, 0}, buf[4], next[4];
-    for (int i = 0; i < 4; i++) buf[i] = next[i] = ((h->fs.bufColor >> (8 * i)) & 0xFF) / 255.0f;
+    // Citra: stage 0 reads a zero buffer, the buffer color shows from stage 1 on
+    for (int i = 0; i < 4; i++) {
+        buf[i] = 0;
+        next[i] = ((h->fs.bufColor >> (8 * i)) & 0xFF) / 255.0f;
+        if (h->fs.bufNode[i] >= 0) next[i] = clamp01(ctrEvalNode(nodes, h->fs.bufNode[i], &slots[0][0]));
+    }
     for (uint32_t s = 0; s < h->fs.nstages; s++) {
         const CtrStage& st = h->fs.st[s];
         float cst[4];
@@ -736,6 +741,8 @@ TEST(glsl_fs_programs) {
                          "void main() { fragColor = tone(texture(a, v_uv)); }", "es3 + function");
     checkProgram(VS_STD, "varying vec2 v_uv; uniform sampler2D a; uniform bool useTex; varying vec4 v_color;\n"
                          "void main() { vec4 c = v_color; if (useTex) c *= texture2D(a, v_uv); gl_FragColor = c; }", "uniform branch");
+    checkProgram(VS_STD, "varying vec2 v_uv; uniform sampler2D a; uniform vec3 deep;\n"
+                         "void main() { vec4 t = texture2D(a, v_uv); gl_FragColor = vec4(mix(deep, t.rgb, 0.6), 1.0); }", "two constants (buffer color)");
 }
 
 TEST(glsl_fs_errors) {

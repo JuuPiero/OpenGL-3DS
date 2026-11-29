@@ -103,6 +103,8 @@ typedef struct gl3dsStats {
     unsigned ringBytes;        /* ring bytes used during the last frame */
     unsigned commandBytes;     /* command buffer bytes used during the last frame */
     float    cpuMs, gpuMs;     /* citro3d processing / drawing time of the last frame */
+    unsigned glslBaked;        /* GLSL programs loaded from baked containers (gl3dsRegisterBakedPrograms) so far */
+    unsigned glslCompiled;     /* GLSL programs compiled at run time so far */
 } gl3dsStats;
 
 void gl3dsGetStats(gl3dsStats* stats);

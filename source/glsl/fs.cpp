@@ -950,6 +950,35 @@ void compileFragment(Arena& A, Strings& S, Diag& D, Shader* fs, FsResult* out) {
     Vec<PStage> rs, as;
     pl->partStages(rgb, false, rs);
     pl->partStages(alpha, true, as);
+    // A second constant comes from the combiner buffer's initial color, which the PICA shows from
+    // stage 1 on (stage 0 reads zero): a first stage needing two constants is moved to stage 1.
+    auto twoConsts = [&](Vec<PStage>& L, bool alpha) {
+        if (!L.n) return false;
+        const PStage& p = L[0];
+        const Arg* seen = nullptr;
+        for (int q = 0; q < p.nargs; q++) {
+            if (p.args[q].kind != A_CONST) continue;
+            if (seen && !Planner::constEq(*seen, p.args[q], alpha)) return true;
+            seen = &p.args[q];
+        }
+        return false;
+    };
+    if (twoConsts(rs, false) || twoConsts(as, true)) {
+        PStage pass;
+        memset(&pass, 0, sizeof(pass));
+        pass.func = 0;
+        pass.args[0].kind = A_SRC;
+        pass.args[0].src = 0;   // vertex color (ignored by the next stage)
+        pass.nargs = 1;
+        pass.scale = 1;
+        for (int part = 0; part < 2; part++) {
+            Vec<PStage>& L = part ? as : rs;
+            L.push(A, pass);
+            for (int i = L.n - 1; i > 0; i--) L[i] = L[i - 1];
+            L[0] = pass;
+            for (int i = 0; i < L.n; i++) if (L[i].buffer && i > 3) D.error(pl->line, "expression too long for the combiners (the buffer keeps stages 0-3 only)");
+        }
+    }
     int n = rs.n > as.n ? rs.n : as.n;
     if (n > 6) D.error(pl->line, "the fragment shader needs %d combiner stages (the PICA has 6)", n);
     out->fs.nstages = (uint32_t)n;
@@ -962,6 +991,12 @@ void compileFragment(Arena& A, Strings& S, Diag& D, Shader* fs, FsResult* out) {
         st.color = 0;
         for (int l = 0; l < 4; l++) st.constNode[l] = -1;
     }
+    // a stage needing a second, different constant reads it from the combiner buffer's initial
+    // color (when that part never writes the buffer: then every stage sees the initial color)
+    bool bufFree[2] = {true, true};
+    for (int i = 0; i < rs.n; i++) if (rs[i].buffer) bufFree[0] = false;
+    for (int i = 0; i < as.n; i++) if (as[i].buffer) bufFree[1] = false;
+    Arg* bufConst[2] = {nullptr, nullptr};
     for (int s = 0; s < n; s++) {
         CtrStage& st = out->fs.st[s];
         Arg* rc = nullptr;
@@ -977,8 +1012,14 @@ void compileFragment(Arena& A, Strings& S, Diag& D, Shader* fs, FsResult* out) {
                 uint8_t oc = a.kind == A_SRC ? a.op : 0;
                 if (a.kind == A_CONST) {
                     Arg*& seen = part ? ac : rc;
-                    if (seen && !Planner::constEq(*seen, p.args[q], part == 1)) D.error(pl->line, "two different constants in one combiner stage (simplify the expression)");
-                    seen = &p.args[q];
+                    if (seen && !Planner::constEq(*seen, p.args[q], part == 1)) {
+                        Arg*& bc = bufConst[part];
+                        if (bc && Planner::constEq(*bc, p.args[q], part == 1)) sc = 0xD;
+                        else if (!bc && bufFree[part]) { bc = &p.args[q]; sc = 0xD; }
+                        else D.error(pl->line, "three different constants in one combiner stage (simplify the expression)");
+                    } else {
+                        seen = &p.args[q];
+                    }
                 }
                 src |= (uint16_t)(sc << (4 * q));
                 opv |= (uint16_t)(oc << (4 * q));
@@ -1008,6 +1049,26 @@ void compileFragment(Arena& A, Strings& S, Diag& D, Shader* fs, FsResult* out) {
             }
         }
         st.color = color;
+    }
+    // buffer color: the second constants
+    for (int l = 0; l < 4; l++) out->fs.bufNode[l] = -1;
+    {
+        uint32_t color = 0xFFFFFFFFu;
+        Node* lanes[4] = {nullptr, nullptr, nullptr, nullptr};
+        if (bufConst[0]) for (int i = 0; i < 3; i++) lanes[i] = bufConst[0]->c[i];
+        if (bufConst[1]) lanes[3] = bufConst[1]->c[0];
+        for (int l = 0; l < 4; l++) {
+            if (!lanes[l]) continue;
+            color &= ~(0xFFu << (8 * l));
+            if (lanes[l]->kind == N_CONST) {
+                float f = lanes[l]->value;
+                f = f < 0 ? 0 : f > 1 ? 1 : f;
+                color |= (uint32_t)(f * 255.0f + 0.5f) << (8 * l);
+            } else {
+                out->fs.bufNode[l] = (int16_t)pl->emitNode(lanes[l]);
+            }
+        }
+        out->fs.bufColor = color;
     }
     out->fs.flags = flags;
 }

@@ -48,6 +48,7 @@ struct CtrFs {
     uint32_t bufColor;
     CtrUnit units[4];            // PICA texture units 0..2 and 3 (procedural)
     uint32_t flags;              // FS_*
+    int16_t bufNode[4];          // buffer color lanes from uniform expressions (-1 = bufColor)
 };
 
 // Uniform expression node (evaluated on the CPU when uniforms change).
