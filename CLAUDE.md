@@ -29,12 +29,24 @@ source/validate.cpp   dirty state -> citro3d (viewport, depth map, blend, TEV, t
 source/arrays.cpp     vertex arrays, buffers, the draw path (submitDraw), immediate batches
 source/immediate.cpp  glBegin/glEnd into the ring, batching
 source/texture.cpp texenv.cpp lighting.cpp fog.cpp matrix.cpp raster.cpp program.cpp framebuffer.cpp
-source/shaders/       ff_unlit / ff_lit vertex shaders (one .shlist -> one shbin, shared DVLP)
+source/expand.cpp     CPU expansion: points, lines, polygon modes, flat shading, slope polygon offset
+source/dlist.cpp      display lists (op stream, DL_RECORD hooks in the listable entry points)
+source/accum.cpp      accumulation buffer (16-bit fixed point in CPU memory)
+source/proctex.cpp    GL_3DS_procedural_texture (citro3d C3D_ProcTex)
+source/shaders/       ff_unlit / ff_lit vertex shaders (one .shlist -> one shbin, shared DVLP) and
+                      ff_texgen.vert (GLSL, baked by tools/bin/glsl2pica at library build time)
+source/glsl/          GLSL compiler (pure, host-testable; compiled out by GLSL_COMPILER=0 except
+                      container.*): common (arena, diag), ast.h, front.cpp (preprocessor, parser,
+                      types), eval.h (generic symbolic evaluator), vs.cpp (vertex codegen, RA),
+                      fs.cpp (fragment lowering + TEV planner), pica_asm.* (encoder, .shbin),
+                      build.cpp (checkShader / buildProgram -> container), container.h (format)
+tools/glsl2pica/      host tool: GLSL -> program container / .shbin / --bake C tables / --dump
 examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/ Citra helpers
 ```
 
 ## Build / verify
-- `make` (lib), `make examples`, `make tests` (host g++: on the owner's PC `E:\App\msys64\ucrt64\bin\g++.exe`,
+- `make` (builds tools/bin/glsl2pica first, then the lib), `make noglsl` (lib without the
+  runtime compiler), `make examples`, `make tests` (host g++: on the owner's PC `E:\App\msys64\ucrt64\bin\g++.exe`,
   link with `-static` or the exe cannot find its DLLs). The Bash tool is devkitPro's msys2 bash.
 - Citra: **portable copy** only (never the owner's `E:\App\nightly`), Vulkan renderer
   (`graphics_api = 2`). Path in `tools/local.env` (gitignored, `CITRA=...`). `tools/shot.sh <example>`
@@ -129,3 +141,81 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
 - Shell gotchas: heredocs with long C bodies sometimes fail in this Bash tool ("unexpected EOF") —
   write files with the Write tool; `sed` with `\r?` and multi-line edits is fragile, use perl -0pi or
   the Edit tool; PowerShell `-File` does not split array arguments given as `a,b`.
+
+## GLSL compiler (source/glsl) — how it works and what to keep in mind
+- No C++ runtime: everything is POD in an `Arena` freed after each compilation; errors `longjmp` out
+  of `Diag::error` (no destructors may be pending: keep it that way). Variables modified after `setjmp`
+  and read after the jump must be `volatile` (build.cpp).
+- One evaluator (`eval.h`, `Eval<D>`) runs the checked AST abstractly over a domain: `VsGen`
+  (instructions), `FsGen` (combiner expression nodes), `FloatDomain` (constant folding, the tests'
+  reference). Functions inline, loops unroll (conditions must fold; a counter changed after a
+  run-time break is not a constant — use the for-step), branches become predication (`select`).
+  `discard` sets no predicate flag (values after it are irrelevant).
+- VS IR: SSA-like vregs (only gathers / dots / scalar ops write a vreg in several masked
+  instructions), memoized CSE, then DCE, output retargeting (never across relative addressing), linear
+  scan per component slot, operand legalization (one uniform/constant register per instruction; SGE/SLT
+  /DPH inverted forms; MAD/MADI chosen by which operand is a uniform; MAD descriptors must be < 32).
+- VS limits: 512 instructions (vertex unit code memory; picasso says the same), 128 operand
+  descriptors, 96 float uniform registers (user uniforms from c0 up, constants from c95 down, the
+  hidden `gl3ds_ClipFix` after the uniforms). Matrices are one register per ROW (GL column-major data is
+  transposed by glUniformMatrix, as for picasso), arrays one register per element.
+- Clip fix: `gl_Position` is GL clip space; codegen emits x' = sx x + rx y, y' = sy y + ry x
+  (uniform `gl3ds_ClipFix` = (1,1,0,0) for FBOs, (0,0,1,-1) for the rotated screens, written by
+  validate.cpp when the orientation changes) and z' = 0.5 z - 0.5 w.
+- Output map: one register per semantic group; texcoord0w shares texcoord0's register (out-table masks
+  use bit 0 = x, unlike opdesc masks where bit 3 = x). 7 output registers max.
+- FS: nodes are hash-consed scalars per component; RGB is re-vectorized lane by lane (a lane simplified
+  by a neutral constant is re-expanded), alpha planned separately, then merged stage by stage. Avoid
+  lane-dependent simplification in `FsGen::prim` (it breaks vectorization); `mix` must stay a LERP (a
+  SUB would clamp); `(x*k1)*k2` with literal constants is reassociated.
+- Combiner buffer (Citra model, matches the reference rasterizer): stage n's write is visible from
+  stage n+2; the buffer starts at 0 for stage 0 and shows the buffer COLOR from stage 1 on. The planner
+  keeps reads >= 2 stages after the write with no write in between, and uses the buffer color as a
+  second constant only from stage 1 (a first stage needing it is moved).
+- Varyings: values packed into the 4 color lanes (vec3/vec4 at lane 0, scalars anywhere), texture
+  coordinates must be components of one varying (no per-pixel math) and go to the texcoord set of the
+  PICA unit the lookup gets (cube / shadow / projective: unit 0). Unit 2 always uses texcoord2 (citro3d
+  has no API for the "unit 2 reads texcoord1" bit).
+- Program container (`container.h`, version 1): header (CtrHeader with the CtrFs plan inline) + shbin +
+  CtrNode[] (uniform expressions) + CtrUniform[] + CtrAttrib[] + strings. Changing a struct changes
+  the format: bump CTR_VERSION once containers are in the wild (baked tables in apps are rebuilt by
+  their Makefiles). Locations of GLSL uniforms = entry * 256 + element.
+- Baked programs: `glsl2pica --bake` hashes the exact file bytes (FNV-1a); `gl3dsRegisterBakedPrograms`
+  tables are searched by glCompileShader (skip compiling) and glLinkProgram (load the container).
+- Tests: `tests/test_glsl.cpp` has a PICA VS interpreter (decodes the shbin itself) and a TEV simulator;
+  add a case for every planner / codegen change. `tools/bin/glsl2pica --dump` is the fastest way to look
+  at generated code. The compiler is ~150 KB of ARM code (-Os, see Makefile per-file flags).
+
+## Other PICA / citro3d facts found while doing v2
+- picasso syntax: `.out name texcoord0.xy`, `.out name texcoord0w oN.w`; loops are `for iN`, `ifu bN`
+  / `.else`, `callu`, `breakc`. Only src1 (7 bits) may be a uniform in format-1 instructions.
+- Cube maps: face images uploaded like 2D images (row flip) come out in GL's orientation for all six
+  faces (verified head-on in examples/cubemap). C3D_Tex's `data` / `cube` are a union: free the six
+  faces of a cube, never `tex.data`.
+- Procedural texture color LUT entries are 0xAABBGGRR. The proctex coordinate set must be fed by the
+  vertex shader even when that unit has no texture (`texcoordUnits()`).
+- PICA user clip plane: GPUREG_FRAGOP_CLIP (enable) + CLIP_DATA0..3 (float24, PICA clip space);
+  citro3d never touches them, so writing them with GPUCMD is safe.
+- Synchronous VRAM read-back mid-frame: `gpuBeginSync()` (C3D_FrameEnd with the screen targets hidden)
+  → `C3D_SyncTextureCopy` (outside a frame it waits for the GPU and runs at once) → `gpuEndSync()`.
+  Framebuffer pixel (GL window x, y) on the rotated screens: gx = y*s, gy = (winW-1-x)*s, stored row
+  fbH-1-gy, tiled like textures (verified with glReadPixels in examples/fbcopy).
+- Shadow mode (from the reference software rasterizer): depth = z/w*scale + offset after the depth
+  map (24-bit, big-endian in bytes 0..2, intensity byte 3 = combiner GREEN, nearest kept); lookup
+  (Shadow2D, unit 0): s, t (divided by w unless orthographic), reference = min(|texcoord0w|, 1) - 2*bias,
+  lit = stored >= ref ? intensity : 0. The library uses orthographic mode, a non-reversed depth map in
+  the shadow pass and green = 0. The portable Citra Vulkan build here leaves the map at depth ~0; its
+  software renderer is unavailable (SDL without rendering) — unverified, flag it in any report.
+- `GL_LIGHT_MODEL_LOCAL_VIEWER` default is now GL's (infinite viewer); ThreeDS requests the local
+  viewer. Light / material colors above 1 divide the env colors by 2 / 4 and scale the last lighting
+  stage (TevInput::lightScale).
+
+## Gotchas found in v2
+- Local function declarations inside `extern "C"` blocks get C linkage: declare internal helpers in
+  gl_internal.h (two link errors came from `void accumClear();` written inside glClear).
+- textureMakeVram can be re-entered through ensureFrame -> framebufferBind -> fboUpdate: switch the
+  storage first, then queue copies.
+- Long heredocs in the Bash tool fail; perl `-0pi` replacements with `\n` inside C string literals are
+  easy to get wrong (they were written as real newlines) — use the Edit / Write tools for code.
+- Citra may die with `vk::OutOfDeviceMemoryError` when the host is low on memory: retry later and
+  restore any screenshot that run overwrote.

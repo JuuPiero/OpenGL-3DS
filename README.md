@@ -6,54 +6,66 @@ Opengl3DS là một bản cài đặt OpenGL cho homebrew Nintendo 3DS, chạy t
 (ví dụ GoatEngine). Ý tưởng giống vitaGL (PS Vita) hay picaGL: giữ đúng ngữ nghĩa GL trên phần
 cứng PICA.
 
-- Pipeline cố định kiểu **OpenGL 1.x / OpenGL ES 1.1** (ma trận, vertex array, VBO, immediate mode,
-  texture, texture environment, chiếu sáng, sương mù).
-- Đường **lập trình được** dạng GL ES 2.0 nhưng dùng **shader nhị phân PICA** (picasso `.shbin`)
-  thay cho GLSL, kèm geometry shader và extension điều khiển trực tiếp 6 tầng combiner (TEV).
-- **Framebuffer object** (render vào texture), màn hình trên + dưới, **3D lập thể** (stereo),
-  khử răng cưa SSAA cho màn hình trên.
-- Thư viện tĩnh `libopengl3ds.a` không cần C++ runtime (chương trình C link bằng `gcc` được).
+- Pipeline cố định kiểu **OpenGL 1.x / OpenGL ES 1.1** đầy đủ: ma trận, vertex array, VBO, immediate
+  mode, **display list**, texture (2D, **1D**, **cube map**, **NPOT**, **depth / shadow map**,
+  **texture thủ tục**), **texgen**, texture environment, chiếu sáng (cả **specular tách riêng**,
+  **vật liệu mặt sau**, màu > 1), sương mù, **điểm / đường thẳng**, `glPolygonMode`, **flat shading**,
+  **clip plane**, **accumulation buffer**, `glReadPixels` / `glCopyTexImage2D`.
+- **GLSL ES 1.00 / 3.00**: vertex shader được biên dịch thành mã máy PICA, fragment shader được hạ
+  xuống 6 tầng texture combiner (TEV). Biên dịch **lúc build** (`tools/glsl2pica`, đường chính) hoặc
+  lúc chạy (`glShaderSource` / `glCompileShader`, tùy chọn).
+- Vẫn nhận **shader nhị phân PICA** (picasso `.shbin`) + geometry shader, và extension điều khiển trực
+  tiếp 6 tầng combiner.
+- **Framebuffer object** (render vào texture / renderbuffer màu / shadow map), màn hình trên + dưới,
+  **3D lập thể** (stereo), khử răng cưa SSAA cho màn hình trên.
+- Thư viện tĩnh `libopengl3ds.a` không cần C++ runtime (chương trình C link bằng `gcc` được);
+  `libopengl3ds_noglsl.a` là bản không có trình biên dịch GLSL (cho bản phát hành).
 
-![test card](screenshots/testcard.png)
+![test card](screenshots/testcard.png) ![glsl](screenshots/glsl.png)
 
 ## Mục lục
 1. [Cài đặt và build](#cài-đặt-và-build)
 2. [Dùng trong dự án của bạn](#dùng-trong-dự-án-của-bạn)
-3. [Những gì đã có (theo từng mảng GL)](#những-gì-đã-có)
-4. [Extension](#extension)
-5. [Giới hạn của PICA so với GL](#giới-hạn-của-pica-so-với-gl)
-6. [Ví dụ](#ví-dụ)
-7. [Kiểm thử](#kiểm-thử)
-8. [Hiệu năng](#hiệu-năng)
-9. [Việc còn lại](#việc-còn-lại)
+3. [GLSL](#glsl)
+4. [Những gì đã có (theo từng mảng GL)](#những-gì-đã-có)
+5. [Extension](#extension)
+6. [Giới hạn còn lại](#giới-hạn-còn-lại)
+7. [Ví dụ](#ví-dụ)
+8. [Kiểm thử](#kiểm-thử)
+9. [Hiệu năng và chi phí của các phần mô phỏng](#hiệu-năng-và-chi-phí-của-các-phần-mô-phỏng)
+10. [Việc còn lại](#việc-còn-lại)
 
 ## Cài đặt và build
 
 Yêu cầu: devkitPro với devkitARM, libctru, citro3d và các công cụ `picasso`, `3dsxtool`
-(gói `3ds-dev`). Biến môi trường `DEVKITPRO` / `DEVKITARM` phải được đặt (shell msys2 của devkitPro
-đã đặt sẵn).
+(gói `3ds-dev`); một trình biên dịch C++17 cho máy host (g++ hoặc clang++) để build công cụ
+`glsl2pica` và chạy unit test. Biến môi trường `DEVKITPRO` / `DEVKITARM` phải được đặt (shell msys2
+của devkitPro đã đặt sẵn).
 
 ```sh
-make             # build lib/libopengl3ds.a (shader cố định được nhúng sẵn)
+make             # build tools/bin/glsl2pica (host) rồi lib/libopengl3ds.a
+make noglsl      # lib/libopengl3ds_noglsl.a: không có trình biên dịch GLSL lúc chạy
 make examples    # build mọi examples/*/ thành .3dsx
-make tests       # build + chạy unit test trên máy tính (cần g++ hoặc clang++ cho máy host)
+make tests       # build + chạy unit test trên máy tính
+make tools       # chỉ build tools/bin/glsl2pica
 make clean
 ```
 
-Unit test dùng `HOSTCXX` (mặc định `g++`; trên máy có MSYS2 ở `E:\App\msys64` thì tự dùng g++ của
-ucrt64). Xem `tests/Makefile`.
+Unit test và `glsl2pica` dùng `HOSTCXX` (mặc định `g++`; trên máy có MSYS2 ở `E:\App\msys64` thì tự
+dùng g++ của ucrt64). Xem `tests/Makefile`, `tools/glsl2pica/Makefile`.
 
 ## Dùng trong dự án của bạn
 
 Thêm vào Makefile (mẫu ứng dụng 3DS của devkitPro):
 
 ```make
-LIBS    := -lopengl3ds -lcitro3d -lctru -lm
-LIBDIRS := /đường/dẫn/Opengl3DS $(CTRULIB)      # chứa include/ và lib/
+LIBS    := -lopengl3ds -lcitro3d -lctru -lm          # hoặc -lopengl3ds_noglsl
+LIBDIRS := /đường/dẫn/Opengl3DS $(CTRULIB)            # chứa include/ và lib/
 ```
 
 Hoặc dùng `examples/common.mk` (chỉ cần một dòng `include .../examples/common.mk` và thư mục
-`source/` chứa `.c`, `.cpp`, `.v.pica`).
+`source/` chứa `.c`, `.cpp`, `.v.pica`, `.vert` / `.frag` / `.glsl`). `GL3DS_LIB=opengl3ds_noglsl`
+chọn bản không có trình biên dịch.
 
 Vòng lặp tối thiểu:
 
@@ -93,190 +105,320 @@ link tĩnh `opengl3ds`, `citro3d`, `ctru`. Lưu ý: Opengl3DS **sở hữu** con
 `C3D_Init`, tạo render target màn hình); không dùng song song một backend citro3d khác trong cùng
 chương trình. Nếu ứng dụng đã tự gọi `gfxInit*`, truyền `GL3DS_INIT_NO_GFX`.
 
+## GLSL
+
+PICA200 có bộ xử lý vertex lập trình được nhưng **không có fragment shader**: tầng pixel là 6 tầng
+texture combiner (TEV). Opengl3DS biên dịch:
+
+- **vertex shader** GLSL → mã máy PICA (`.shbin` tương thích picasso), có tối ưu (gộp hằng, loại mã
+  chết, CSE, cấp phát 16 thanh ghi tạm theo từng thành phần);
+- **fragment shader** GLSL → một chương trình combiner (tối đa 6 tầng) nếu nó nằm trong tập con mô
+  tả bên dưới; nếu không, báo lỗi kèm số dòng và lý do.
+
+Một cặp vertex + fragment được biên dịch thành một **program container** (`.g3ps`): shbin + kế hoạch
+TEV + bảng tên uniform / attribute (nên `glGetUniformLocation` / `glGetAttribLocation` vẫn làm việc
+theo tên).
+
+### Đường chính: biên dịch lúc build
+
+```sh
+tools/bin/glsl2pica -o wave.g3ps wave.vert wave.frag      # hoặc một file wave.glsl (#ifdef VERTEX / FRAGMENT)
+tools/bin/glsl2pica --dump wave.vert wave.frag             # in mã PICA, hằng số, các tầng combiner
+tools/bin/glsl2pica -b a_position=0 ...                    # gán vị trí attribute (như glBindAttribLocation)
+```
+
+Lỗi được báo dạng `file:dòng: error: ...` (đọc được bởi make / IDE). Với `examples/common.mk`, chỉ cần
+đặt `wave.vert` + `wave.frag` (hoặc `wave.glsl`) trong `source/`: container được build và nhúng thành
+`wave_g3ps.h`. Nạp lúc chạy, **không biên dịch gì trên máy**:
+
+```c
+GLuint sh[2] = {glCreateShader(GL_VERTEX_SHADER), glCreateShader(GL_FRAGMENT_SHADER)};
+glShaderBinary(2, sh, GL_SHADER_BINARY_GLSL_PICA_3DS, wave_g3ps, wave_g3ps_size);
+GLuint prog = glCreateProgram();
+glAttachShader(prog, sh[0]); glAttachShader(prog, sh[1]);
+glLinkProgram(prog);                                   /* hoặc: glProgramBinary(prog, GL_PROGRAM_BINARY_GLSL_PICA_3DS, ...) */
+glUniform1i(glGetUniformLocation(prog, "u_tex0"), 0);  /* sampler -> texture unit GL */
+```
+
+**Shader dạng chuỗi nhưng đã nướng sẵn** (kiểu three.js, ví dụ ThreeDS): `glsl2pica --bake out.c
+a.vert a.frag b.vert b.frag ...` sinh một file C chứa các container, chuỗi nguồn (`a_vert`, `a_frag`
+trong `out.h`) và một constructor gọi `gl3dsRegisterBakedPrograms`. Sau đó `glShaderSource` +
+`glCompileShader` + `glLinkProgram` với **đúng** các chuỗi đó sẽ nạp container (tra theo hash FNV-1a
+của mã nguồn, `gl3dsGlslHash`) mà không chạy trình biên dịch — chạy được cả với
+`libopengl3ds_noglsl.a`. Chuỗi chưa được nướng thì dùng trình biên dịch lúc chạy (nếu có link).
+`gl3dsStats::glslBaked` / `glslCompiled` đếm hai đường.
+
+### Biên dịch lúc chạy (tùy chọn)
+
+`glShaderSource` / `glCompileShader` (`GL_COMPILE_STATUS`, `glGetShaderInfoLog`) / `glLinkProgram`
+(`glGetProgramInfoLog`) hoạt động như GL ES 2.0, `glBindAttribLocation` được áp dụng khi link,
+`glGetProgramBinary` trả container để lưu cache. Trình biên dịch chiếm khoảng **150 KB** mã ARM
+(-Os, gồm cả phần thư viện C nó kéo theo); biên dịch + link một cặp shader nhỏ mất **~4,4 ms** trong
+Citra. Bản `make noglsl` bỏ hẳn nó; `glCompileShader` khi đó chỉ chấp nhận mã nguồn đã nướng.
+
+### Vertex shader: những gì được hỗ trợ
+
+- Tiền xử lý: `#define` (cả macro có tham số), `#undef`, `#if/#ifdef/#ifndef/#elif/#else/#endif`,
+  `defined`, `#version 100 / 300 es`, `#extension`, `#line`, `#error`, `#pragma`; macro `GL_ES`, `GL_3DS`.
+- Kiểu: `float`, `vec2-4`, `int`/`ivec` (là float trên PICA), `bool`/`bvec`, `mat2-4`, mảng, struct
+  (cả uniform struct và mảng struct: tên `light.color`, `lights[1].pos`), hằng `const`.
+- `attribute` / `uniform` / `varying` (và `in` / `out` / `layout(location = n)` của ES 3.00);
+  chuyển ngầm int → float như GLSL desktop.
+- Toán tử, swizzle, constructor, `?:`, `&&`/`||`/`^^`, ma trận × vector / vector × ma trận / ma trận ×
+  ma trận, `transpose`, `matrixCompMult`.
+- Hàm dựng sẵn: `radians degrees sin cos tan asin acos atan pow exp exp2 log log2 sqrt inversesqrt
+  abs sign floor ceil fract trunc round mod min max clamp mix step smoothstep length distance dot
+  cross normalize faceforward reflect refract lessThan... equal notEqual any all not`
+  (sin/cos bằng đa thức, sai số < 4e-6; asin/acos/atan xấp xỉ ~1e-4).
+- Hàm người dùng (được inline, có `in` / `out` / `inout`), `return` sớm, `if/else`, vòng lặp `for /
+  while / do` với biên hằng (được unroll; `break` / `continue` có điều kiện được xử lý bằng predication).
+- Đánh chỉ số động vào **mảng uniform** (`bones[int(a_index.x)]`, bằng `mova` + địa chỉ tương đối).
+- `gl_Position` viết trong **không gian clip của GL**: trình biên dịch tự thêm phép sửa clip PICA (một
+  uniform ẩn `gl3ds_ClipFix` cập nhật theo framebuffer đang vẽ). **Không** dùng `gl3dsFixProjection`
+  với GLSL (vẫn cần cho shader picasso).
+- Varying được ánh xạ sang thanh ghi ra của PICA theo cách fragment shader dùng chúng (xem dưới).
+  Không có fragment shader thì varying có tên chứa `color`/`col` → màu, các varying còn lại →
+  texcoord0..2 theo thứ tự khai báo.
+- Giới hạn PICA được báo lỗi rõ: 512 lệnh, 16 thanh ghi tạm, 96 thanh ghi uniform (gồm hằng số),
+  16 attribute, 7 thanh ghi ra. Thuộc tính ubyte đến shader dạng 0..255 (PICA không chuẩn hóa).
+- Không hỗ trợ: texture trong vertex shader, vòng lặp có biên chỉ biết lúc chạy, mảng cục bộ đánh
+  chỉ số động lớn (được làm bằng chuỗi select — chậm), đệ quy (GLSL cấm sẵn).
+
+### Fragment shader: tập con hạ xuống combiner
+
+Shader được thực thi tượng trưng: mỗi thành phần thành một biểu thức trên các **nguồn** của
+combiner — `texture2D` trên tối đa 3 sampler (unit PICA 0..2; `textureCube` / `shadow2D` trên unit 0),
+màu varying (màu đỉnh nội suy), màu fragment lighting (extension `GL_3DS_fragment_lighting`), hằng số
+và uniform. Các phép được phép: `+ - *`, `mix`, `dot` (DOT3, kể cả `dot(t*2.0-1.0, ...)` cho normal
+map và `dot(c.rgb, vec3(...))`), nhân với hằng 2 / 4 (scale của tầng), `1.0 - x`, `clamp(x, 0.0, 1.0)`,
+`min(x, 1.0)` / `max(x, 0.0)`, `abs`. Mọi biểu thức **chỉ phụ thuộc uniform** (kể cả `pow`, `sin`,
+chia...) được tính trên CPU mỗi khi uniform đổi và nạp vào hằng của tầng. `if` theo uniform (bool) →
+nội suy với hệ số 0/1. `if (x < k) discard;` (mọi phép so sánh, k là hằng hoặc uniform) → **alpha
+test** (x phải là alpha của kết quả, hoặc alpha kết quả là 1.0). Kết quả: `gl_FragColor`,
+`gl_FragData[0]` hoặc một biến `out vec4` (ES 3.00). Mọi giá trị trung gian bị kẹp về 0..1 (8 bit)
+như phần cứng.
+
+Ví dụ được chấp nhận:
+
+```glsl
+uniform sampler2D a, b; uniform float t; varying vec2 v_uv, v_uv2; varying vec4 v_color;
+void main() { gl_FragColor = mix(texture2D(a, v_uv), texture2D(b, v_uv2), t) * v_color; }
+
+void main() { vec4 c = texture2D(tex, v_uv); if (c.a < u_cut) discard; gl_FragColor = c; }
+
+void main() { vec3 n = texture2D(nmap, v_uv).rgb * 2.0 - 1.0;          // normal map: DOT3
+              float d = dot(n, v_light.rgb * 2.0 - 1.0); gl_FragColor = vec4(vec3(d), 1.0); }
+```
+
+Bị từ chối (kèm thông báo):
+
+```glsl
+gl_FragColor = vec4(v.x / v.y);            // chia cho giá trị theo từng pixel
+if (c.r > 0.5) gl_FragColor = a; else ...; // rẽ nhánh theo từng pixel
+gl_FragColor = c.bgra;                     // swizzle tùy ý các kênh màu
+texture2D(t, v_uv * v_uv);                 // tính toán toạ độ theo từng pixel
+gl_FragCoord, floor(c.r), pow(c.r, 2.0)    // không có trên combiner
+```
+
+Varying dùng làm **giá trị** được dồn vào 4 kênh của màu đỉnh (một vec4, hoặc vec3 + float...); dùng
+làm **toạ độ texture** thì đi vào texcoord của unit tương ứng. Tối đa 6 tầng; mỗi tầng một hằng số
+(hằng thứ hai dùng màu ban đầu của combiner buffer).
+
 ## Những gì đã có
 
 Mọi mục dưới đây đều được kiểm tra trên giả lập Citra (ảnh trong `screenshots/`) và/hoặc bằng unit
-test; xem phần [Ví dụ](#ví-dụ).
+test; xem phần [Ví dụ](#ví-dụ). Riêng shadow map chưa kiểm tra được (xem Giới hạn).
 
 **Context, framebuffer, trạng thái raster**
-- `glViewport`, `glScissor`, `glDepthRange`, `glClear` (color/depth/stencil, tôn trọng scissor và
-  write mask: dùng GX memory fill khi có thể, nếu không thì vẽ một quad), `glClearColor/Depth/Stencil`.
+- `glViewport`, `glScissor`, `glDepthRange`, `glClear` (color/depth/stencil/accum, tôn trọng scissor và
+  write mask: dùng GX memory fill khi có thể, nếu không thì vẽ một quad), `glClearColor/Depth/Stencil/Accum`.
 - Depth test / func / mask, cull face + front face, blending (mọi blend factor GL, `glBlendFuncSeparate`,
   `glBlendEquation(Separate)` với ADD / SUBTRACT / REVERSE_SUBTRACT / MIN / MAX, `glBlendColor`),
-  logic op (`GL_COLOR_LOGIC_OP`, 16 phép), alpha test, color mask, stencil (func, mask, 8 phép
-  gồm INCR_WRAP/DECR_WRAP), polygon offset, `glGetError`, `glGetString`, `glEnable/Disable/IsEnabled`,
-  `glGetIntegerv/Floatv/Booleanv/Pointerv` cho các trạng thái đã cài đặt, `glHint`, `glPixelStorei`,
-  `glFlush`, `glFinish`.
+  logic op, alpha test, color mask, stencil (func, mask, 8 phép gồm INCR_WRAP/DECR_WRAP, và
+  `glStencilFuncSeparate` / `OpSeparate` / `MaskSeparate`), polygon offset (cả hệ số độ dốc), `glGetError`,
+  `glGetString`, `glEnable/Disable/IsEnabled`, `glGet*`, `glHint`, `glPixelStorei`, `glFlush`, `glFinish`.
+- **Điểm và đường thẳng**: `GL_POINTS` (`glPointSize`, `glPointParameter`, `GL_POINT_SPRITE` +
+  `GL_COORD_REPLACE`), `GL_LINES / LINE_STRIP / LINE_LOOP` (`glLineWidth`, `glLineStipple`),
+  `glPolygonMode(GL_LINE / GL_POINT)` cho mặt trước / sau, **flat shading** (`GL_FLAT`, màu + pháp tuyến
+  của đỉnh quyết định), polygon offset có thành phần độ dốc.
+- **Clip plane**: `glClipPlane(f)` + `GL_CLIP_PLANE0..5` (mặt phẳng bật đầu tiên dùng clip plane
+  phần cứng của PICA).
+- `glReadPixels` (RGBA / RGB / 16 bit / luminance / alpha, `GL_DEPTH_COMPONENT`), `glCopyTexImage2D`,
+  `glCopyTexSubImage2D`.
+- **Accumulation buffer**: `glAccum` (ACCUM / LOAD / RETURN / MULT / ADD), 16 bit mỗi kênh.
+- **Display list**: `glGenLists`, `glNewList` (COMPILE / COMPILE_AND_EXECUTE), `glEndList`,
+  `glCallList(s)`, `glListBase`, `glDeleteLists`, `glIsList`; `glDrawArrays/Elements` trong list ghi lại
+  dữ liệu đỉnh lúc biên dịch (như GL).
+- **W-buffer tự động**: phép chiếu phối cảnh dùng W-buffer; nếu một frame trộn W-buffer và Z-buffer
+  (trực giao, shader) có depth test thì các frame sau dùng Z-buffer cho mọi lệnh vẽ.
 
 **Ma trận**: `glMatrixMode`, stack modelview 32 / projection 4 / texture 4 (mỗi unit), `glLoadIdentity`,
 `glLoad/MultMatrix(f/d)`, `glLoad/MultTransposeMatrixf`, `glPush/PopMatrix`, `glTranslate/Rotate/Scale`,
-`glOrtho(f)`, `glFrustum(f)`. Texture matrix được áp dụng trong vertex shader.
+`glOrtho(f)`, `glFrustum(f)`. Texture matrix 4×4 được áp dụng trong vertex shader.
 
 **Vertex array và buffer object**
 - `glVertexPointer` / `glColorPointer` / `glNormalPointer` / `glTexCoordPointer`,
   `glClientActiveTexture`, `glEnable/DisableClientState`, `glDrawArrays`, `glDrawElements` (chỉ số
   u8 / u16, và u32 theo `GL_OES_element_index_uint`), `glDrawRangeElements`.
-- Primitive: `GL_TRIANGLES`, `GL_TRIANGLE_STRIP`, `GL_TRIANGLE_FAN`, `GL_QUADS` (chuyển thành tam
-  giác), `GL_QUAD_STRIP`, `GL_POLYGON`. Kiểu dữ liệu: byte, ubyte, short, float trực tiếp; ushort,
-  int, uint, fixed, double được chuyển sang float khi copy.
-- VBO/IBO: `glGenBuffers`, `glBindBuffer`, `glBufferData` (luôn cấp vùng nhớ mới — orphaning),
-  `glBufferSubData` (copy-on-write nếu GPU còn đọc), `glMapBuffer/glUnmapBuffer`,
-  `glGetBufferParameteriv`. Dữ liệu nằm trong linear memory, GPU đọc trực tiếp không cần copy.
+- Primitive: mọi kiểu GL (điểm / đường được mở rộng thành tam giác, `GL_QUADS` / `QUAD_STRIP` /
+  `POLYGON` thành tam giác).
+- VBO/IBO: `glGenBuffers`, `glBindBuffer`, `glBufferData` (orphaning), `glBufferSubData`
+  (copy-on-write nếu GPU còn đọc), `glMapBuffer/glUnmapBuffer`, `glGetBufferParameteriv`.
 - Mảng phía client được copy (chỉ khoảng đỉnh cần dùng) vào một ring trong linear memory.
 
-**Immediate mode**: `glBegin/glEnd`, `glVertex*`, `glColor*`, `glNormal*`, `glTexCoord*`,
-`glMultiTexCoord*`, `glRectf`. Các khối `glBegin(GL_TRIANGLES/GL_QUADS)` liên tiếp không đổi trạng
+**Immediate mode**: `glBegin/glEnd` (mọi primitive), `glVertex*`, `glColor*`, `glNormal*`,
+`glTexCoord*` (r giữ lại cho cube map), `glMultiTexCoord*`, `glRectf`. Các khối liên tiếp không đổi trạng
 thái được **gộp thành một lệnh vẽ**.
 
 **Texture**
-- `glGenTextures`, `glBindTexture`, `glDeleteTextures`, `glActiveTexture` (3 unit),
-  `glTexImage2D`, `glTexSubImage2D`, `glTexParameter*` (filter, wrap REPEAT / MIRRORED_REPEAT /
-  CLAMP_TO_EDGE / CLAMP_TO_BORDER + border color, LOD bias, max level, `GL_GENERATE_MIPMAP`),
-  `glGenerateMipmap`, mipmap tải từng level.
+- `glGenTextures`, `glBindTexture` (`GL_TEXTURE_2D`, `GL_TEXTURE_1D`, `GL_TEXTURE_CUBE_MAP`),
+  `glDeleteTextures`, `glActiveTexture` (3 unit), `glTexImage1D/2D`, `glTexSubImage1D/2D` (kể cả texture
+  đang là render target), `glTexParameter*` (filter, wrap, border color, LOD bias, max level,
+  `GL_TEXTURE_MIN_LOD/MAX_LOD`, `GL_GENERATE_MIPMAP`, compare mode), `glGenerateMipmap` (kể cả
+  texture của FBO).
+- **Cube map** (unit 0, đúng hướng các mặt của GL), **texture 1D** (lưu N×8), **kích thước không phải
+  lũy thừa 2** (được resample bilinear lên lũy thừa 2; > 1024 thu xuống 1024), ảnh nhỏ hơn 8×8 được
+  nhân bản lên 8×8.
 - Định dạng: RGBA / RGB / LUMINANCE_ALPHA / LUMINANCE / ALPHA với `GL_UNSIGNED_BYTE`,
-  `GL_UNSIGNED_SHORT_5_6_5`, `_4_4_4_4`, `_5_5_5_1`; internal format có kích thước (RGBA8, RGBA4,
-  RGB5_A1, RGB8, RGB565, LUMINANCE8/4, ALPHA8/4, LUMINANCE8_ALPHA8, LUMINANCE4_ALPHA4) được chuyển
-  đổi khi tải. Dữ liệu được tile theo Morton 8×8 trên CPU.
-- `glCompressedTexImage2D`: ETC1 chuẩn (`GL_ETC1_RGB8_OES`, được sắp xếp lại cho PICA) và ETC1 /
-  ETC1A4 dạng gốc của PICA.
-- Kích thước phải là lũy thừa của 2 (8..1024); ảnh nhỏ hơn 8 (1×1, 2×2, 4×4...) được nhân bản lên
-  8×8. Kích thước không phải lũy thừa 2 bị từ chối với `GL_INVALID_VALUE`.
+  `_5_6_5`, `_4_4_4_4`, `_5_5_5_1`; internal format có kích thước được chuyển đổi khi tải. Dữ liệu được
+  tile theo Morton 8×8 trên CPU. `glCompressedTexImage2D`: ETC1 chuẩn và các định dạng gốc của PICA.
+- **Depth texture / shadow map**: `GL_DEPTH_COMPONENT` gắn vào `GL_DEPTH_ATTACHMENT` của một FBO không
+  có color attachment → pass shadow của PICA; lấy mẫu bằng `GL_TEXTURE_COMPARE_MODE` (pipeline cố định)
+  hoặc `sampler2DShadow` / `shadow2D` (GLSL).
+- **Texgen**: `glTexGen*` (`GL_OBJECT_LINEAR`, `GL_EYE_LINEAR`, `GL_SPHERE_MAP`, `GL_REFLECTION_MAP`,
+  `GL_NORMAL_MAP`), `GL_TEXTURE_GEN_S/T/R/Q`, `glTexGeniOES` + `GL_TEXTURE_GEN_STR_OES`.
 
-**Texture environment**: `glTexEnv` với REPLACE / MODULATE / DECAL / BLEND / ADD (đúng bảng theo
-định dạng gốc của texture) và `GL_COMBINE` đầy đủ (REPLACE, MODULATE, ADD, ADD_SIGNED, INTERPOLATE,
-SUBTRACT, DOT3_RGB, DOT3_RGBA; nguồn TEXTURE / TEXTUREn / CONSTANT / PRIMARY_COLOR / PREVIOUS;
-operand; RGB_SCALE / ALPHA_SCALE), đa texture tới 3 unit. Mỗi unit là một tầng TEV của PICA.
+**Texture environment**: `glTexEnv` với REPLACE / MODULATE / DECAL / BLEND / ADD (theo định dạng gốc)
+và `GL_COMBINE` đầy đủ, đa texture tới 3 unit (+ texture thủ tục).
 
-**Chiếu sáng** — dùng **fragment lighting của PICA** (chiếu sáng theo từng pixel): `glLight*`
-(tối đa 8 đèn: directional / point / spot, ambient / diffuse / specular, suy giảm hằng / tuyến
-tính / bậc hai qua LUT khoảng cách, spot cutoff + exponent qua LUT spot), `glMaterial*` (ambient,
-diffuse, specular, emission, shininess qua LUT D0), `glLightModel` (ambient toàn cục, two-side),
-`GL_COLOR_MATERIAL` (AMBIENT_AND_DIFFUSE, DIFFUSE, AMBIENT, EMISSION, SPECULAR). Vertex shader tính
-normal matrix (nghịch đảo chuyển vị) và quaternion pháp tuyến cho PICA.
+**Chiếu sáng** — **fragment lighting của PICA** (theo từng pixel): `glLight*` (8 đèn: directional /
+point / spot, suy giảm qua LUT khoảng cách tới 65536 đơn vị, spot qua LUT), `glMaterial*` (cả
+`GL_BACK` riêng với chiếu sáng hai mặt — vẽ hai lượt), `glLightModel` (ambient, two-side,
+**`GL_LIGHT_MODEL_LOCAL_VIEWER`** — mặc định người nhìn ở vô cực như GL, **`GL_SEPARATE_SPECULAR_COLOR`**),
+`GL_COLOR_MATERIAL` mọi chế độ (DIFFUSE / AMBIENT chính xác: phần ambient qua hằng của combiner),
+**màu đèn / vật liệu > 1** (chia cho 2 / 4 rồi nhân lại ở tầng combiner).
 
-**Sương mù**: `glFog` LINEAR / EXP / EXP2 với màu tùy ý → bảng fog LUT của PICA, được tính lại từ ma
-trận chiếu và depth range nên khớp phương trình GL theo khoảng cách mắt (cả phép chiếu phối cảnh và
-trực giao).
+**Sương mù**: `glFog` LINEAR / EXP / EXP2 → bảng fog của PICA, khớp phương trình GL theo khoảng cách mắt.
 
-**Đường lập trình được** (dạng GL ES 2.0): `glCreateShader(GL_VERTEX_SHADER / GL_GEOMETRY_SHADER)`,
-`glShaderBinary(GL_SHADER_BINARY_PICA_3DS, .shbin)`, `glCreateProgram`, `glAttachShader`,
-`glLinkProgram`, `glUseProgram`, `glGetProgramiv/InfoLog`, `glGetUniformLocation` (thanh ghi uniform
-PICA, hỗ trợ `ten[i]`), `glUniform{1,2,3,4}{f,i}(v)`, `glUniformMatrix{2,3,4}fv`,
-`glGetAttribLocation` (tên khai báo bằng `.in` trong picasso), `glVertexAttribPointer`,
-`glEnable/DisableVertexAttribArray`, `glVertexAttrib*`. Uniform được lưu riêng cho từng program.
-Với geometry shader, mọi kiểu primitive (kể cả `GL_POINTS`, `GL_LINES`) được vẽ dạng
-`GPU_GEOMETRY_PRIM` — ví dụ point sprite.
+**Đường lập trình được** (GL ES 2.0): shader GLSL (xem [GLSL](#glsl)) hoặc nhị phân picasso
+(`glShaderBinary(GL_SHADER_BINARY_PICA_3DS)`, cả geometry shader), `glCreateProgram`, `glLinkProgram`,
+`glProgramBinary` / `glGetProgramBinary`, `glUseProgram`, `glGetProgramiv/InfoLog`, `glGetUniformLocation`,
+`glUniform*`, `glUniformMatrix*`, `glGetAttribLocation`, `glBindAttribLocation`, `glVertexAttrib*`.
 
-**Framebuffer object**: `glGenFramebuffers`, `glBindFramebuffer`, `glFramebufferTexture2D`
-(color attachment, texture RGBA8 / RGB8 / RGB565 / RGBA5551 / RGBA4), renderbuffer depth
-(`GL_DEPTH_COMPONENT16`, `GL_DEPTH_COMPONENT24`, `GL_DEPTH24_STENCIL8`), `glCheckFramebufferStatus`.
-Texture gắn vào FBO được chuyển sang VRAM.
+**Framebuffer object**: color attachment là texture (RGBA8 / RGB8 / RGB565 / RGBA5551 / RGBA4, nội dung
+cũ được giữ khi gắn) hoặc **renderbuffer màu**; renderbuffer depth / depth-stencil; depth texture
+(shadow map); `glCheckFramebufferStatus`.
 
 **Nền tảng (`gl3ds.h`)**: `gl3dsInit/InitEx/Exit`, `gl3dsSwapBuffers`, `gl3dsSelectScreen`,
-`gl3dsSelectEye` (stereo), `gl3dsGet3DSlider`, `gl3dsStereoFrustumf` (frustum lệch trục cho từng
-mắt), `gl3dsDepthMode` (Z / W-buffer), `gl3dsClipFixMatrix` / `gl3dsFixProjection` (cho shader
-người dùng), `gl3dsShaderEntry`, `gl3dsProgramGeometryStride`, `gl3dsGetStats` (số lệnh vẽ, đỉnh,
-lần flush giữa frame, dung lượng ring / command buffer, thời gian CPU/GPU).
+`gl3dsSelectEye`, `gl3dsGet3DSlider`, `gl3dsStereoFrustumf`, `gl3dsDepthMode`,
+`gl3dsClipFixMatrix` / `gl3dsFixProjection` (shader picasso), `gl3dsShaderEntry`,
+`gl3dsProgramGeometryStride`, `gl3dsRegisterBakedPrograms` / `gl3dsGlslHash`, `gl3dsGetStats`.
 
 ## Extension
 
 | Extension | Nội dung |
 |---|---|
-| `GL_3DS_shader_binary` | `GL_SHADER_BINARY_PICA_3DS`: shader picasso cho `glShaderBinary`; `gl3dsShaderEntry` chọn entry (DVLE) trong file có nhiều shader; `GL_GEOMETRY_SHADER`. |
-| `GL_3DS_texture_combiners` | `glCombinerStages3DS`, `glCombinerSrc3DS`, `glCombinerOp3DS`, `glCombinerFunc3DS`, `glCombinerScale3DS`, `glCombinerColor3DS`, `glCombinerBufferWrite3DS`, `glCombinerBufferColor3DS`: điều khiển trực tiếp 6 tầng TEV (dùng khi có program, hoặc với `glEnable(GL_TEXTURE_COMBINERS_3DS)` cho pipeline cố định). Nguồn thêm: `GL_FRAGMENT_PRIMARY_COLOR_3DS`, `GL_FRAGMENT_SECONDARY_COLOR_3DS` (kết quả fragment lighting), `GL_PREVIOUS_BUFFER_3DS`; hàm thêm `GL_MULTIPLY_ADD_3DS`, `GL_ADD_MULTIPLY_3DS`; operand theo kênh `GL_SRC_R/G/B_3DS`. |
-| `GL_3DS_compressed_texture_native` | `GL_ETC1_RGB8_NATIVE_3DS`, `GL_ETC1_ALPHA4_NATIVE_3DS` và các định dạng không nén `GL_RGBA8_NATIVE_3DS`, `GL_RGB8_NATIVE_3DS`, `GL_RGB5_A1_NATIVE_3DS`, `GL_RGB565_NATIVE_3DS`, `GL_RGBA4_NATIVE_3DS`, `GL_LUMINANCE8_ALPHA8_NATIVE_3DS`, `GL_LUMINANCE8_NATIVE_3DS`, `GL_ALPHA8_NATIVE_3DS`, `GL_LUMINANCE4_ALPHA4_NATIVE_3DS`, `GL_LUMINANCE4_NATIVE_3DS`, `GL_ALPHA4_NATIVE_3DS` (qua `glCompressedTexImage2D`): dữ liệu đã ở bố cục tile của PICA (ví dụ file t3x của tex3ds), tải nguyên vẹn. |
-| `GL_3DS_lighting_luts` | `glLightLut3DS(light, lut, values[256], start, end)` (`lut` = `GL_SPOT_LUT_3DS` hoặc `GL_DISTANCE_ATTENUATION_LUT_3DS`): bảng tra tùy ý cho nón spot (theo cos góc, -1..1) và suy giảm theo khoảng cách (start..end) của từng đèn, thay cho tham số GL. `glMaterialLut3DS(input, values[256])` (`input` = `GL_LUT_INPUT_NH_3DS`, `_VH_`, `_NV_` hoặc `_LN_3DS`): thay bảng specular (N.H)^shininess của vật liệu; với bảng tùy ý specular không bị kẹp ở mặt khuất sáng (dùng cho toon shading theo L.N). `NULL` = quay về tham số GL. Bảng giống hệt lần trước thì không tốn gì (chỉ so sánh). |
-| `GL_OES_compressed_ETC1_RGB8_texture` | ETC1 chuẩn, được sắp xếp lại khi tải. |
-| `GL_OES_element_index_uint` | chỉ số u32 (được chuyển thành u16; khoảng chỉ số phải < 65536). |
-| `GL_OES_mapbuffer` | `glMapBuffer` / `glUnmapBuffer`. |
-| `GL_ARB_framebuffer_object` (một phần) | FBO như trên. |
-| Khác | ARB_multitexture, ARB_vertex_buffer_object, ARB_texture_env_combine / add / dot3 / crossbar, texture_mirrored_repeat, texture_border_clamp, EXT_blend_color / minmax / subtract / func_separate, EXT_stencil_wrap, SGIS_generate_mipmap. |
+| `GL_3DS_glsl` | `GL_SHADER_BINARY_GLSL_PICA_3DS` (glShaderBinary), `GL_PROGRAM_BINARY_GLSL_PICA_3DS` (glProgramBinary / glGetProgramBinary): program container của `glsl2pica`; `gl3dsRegisterBakedPrograms`. |
+| `GL_3DS_fragment_lighting` (GLSL) | `#extension GL_3DS_fragment_lighting : enable`: vertex shader ghi `gl3ds_EyeNormal` / `gl3ds_EyePosition` (vec3 không gian mắt), fragment shader đọc `gl3ds_FragmentPrimaryColor` / `gl3ds_FragmentSecondaryColor` (kết quả fragment lighting theo trạng thái `glLight*` / `glMaterial*`). |
+| `GL_3DS_shader_binary` | `GL_SHADER_BINARY_PICA_3DS`: shader picasso; `gl3dsShaderEntry`; `GL_GEOMETRY_SHADER`. |
+| `GL_3DS_texture_combiners` | `glCombiner*3DS`: điều khiển trực tiếp 6 tầng TEV (khi có program picasso, hoặc `glEnable(GL_TEXTURE_COMBINERS_3DS)`). Nguồn thêm: `GL_FRAGMENT_PRIMARY_COLOR_3DS`, `GL_FRAGMENT_SECONDARY_COLOR_3DS`, `GL_PREVIOUS_BUFFER_3DS`, `GL_TEXTURE3` (texture thủ tục); hàm `GL_MULTIPLY_ADD_3DS`, `GL_ADD_MULTIPLY_3DS`; operand `GL_SRC_R/G/B_3DS`. |
+| `GL_3DS_procedural_texture` | Unit 3 (texture thủ tục, không tốn bộ nhớ): `glEnable(GL_PROCEDURAL_TEXTURE_3DS)`, `glProcTexParameteri3DS` (bộ toạ độ, clamp / pulse / mirrored repeat, hàm U, V, U+V, √(U²+V²), min, max..., shift, filter), `glProcTexNoise3DS`, `glProcTexLut3DS` (bảng noise / RGB / alpha, 129 giá trị), `glProcTexColorTable3DS` (tối đa 256 màu). |
+| `GL_3DS_compressed_texture_native` | ETC1 / ETC1A4 và các định dạng không nén ở bố cục tile của PICA (`glCompressedTexImage2D`). |
+| `GL_3DS_lighting_luts` | `glLightLut3DS` (bảng spot / suy giảm tùy ý), `glMaterialLut3DS` (bảng specular tùy ý, toon). |
+| `GL_OES_compressed_ETC1_RGB8_texture`, `GL_OES_element_index_uint`, `GL_OES_mapbuffer`, `GL_OES_texture_cube_map`, `GL_ARB_framebuffer_object` (một phần), `GL_ARB_depth_texture` / `GL_ARB_shadow` (unit 0) | như tên. |
+| Khác | ARB_multitexture, ARB_vertex_buffer_object, ARB_texture_env_combine / add / dot3 / crossbar, texture_mirrored_repeat, texture_border_clamp, EXT_blend_color / minmax / subtract / func_separate, EXT_stencil_wrap, EXT_stencil_two_side (dạng GL 2.0), SGIS_generate_mipmap, ARB_point_sprite. |
 
-### Shader người dùng: lưu ý quan trọng
-- Shader PICA ghi trực tiếp **không gian clip của PICA**: z từ −w (gần) tới 0 (xa) và màn hình mặc
-  định xoay 1/4 vòng. Hãy dựng ma trận chiếu GL bình thường rồi gọi `gl3dsFixProjection(m)` (theo
-  framebuffer đang bind lúc gọi) trước khi `glUniformMatrix4fv`. Pipeline cố định tự làm việc này.
-- PICA **không chuẩn hóa** thuộc tính: tham số `normalized` của `glVertexAttribPointer` bị bỏ qua
-  với byte/short (màu ubyte đến shader dạng 0..255 — nhân 1/255 trong shader). Kiểu ushort / int /
-  fixed / double được chuyển sang float (khi đó `normalized` có tác dụng).
-- Không có fragment shader: tầng fragment là các combiner (extension ở trên).
+### Shader picasso: lưu ý
+- Shader PICA viết tay ghi trực tiếp **không gian clip của PICA**: dựng ma trận chiếu GL rồi gọi
+  `gl3dsFixProjection(m)` trước khi `glUniformMatrix4fv` (GLSL tự làm việc này).
+- PICA **không chuẩn hóa** thuộc tính byte/short: màu ubyte đến shader dạng 0..255.
 - Toạ độ texture theo quy ước GL (t = 0 là hàng ảnh đầu tiên khi tải).
 
-## Giới hạn của PICA so với GL
+## Giới hạn còn lại
 
-- **Không có điểm và đường thẳng** trong phần cứng: `GL_POINTS`, `GL_LINES*` chỉ vẽ được khi program
-  có geometry shader (ví dụ `examples/shader`); với pipeline cố định chúng bị bỏ qua (ghi log một lần).
-- **Không có flat shading** (`GL_FLAT` được chấp nhận nhưng vẫn nội suy), không có clip plane người
-  dùng, không có texgen, display list, accumulation buffer, `glPolygonMode`, line stipple,
-  `glReadPixels`, `glCopyTexImage2D`, cube map (chưa làm), texture 1D/3D.
-- **Depth đảo ngược**: PICA lưu 1 = gần, 0 = xa; thư viện tự đổi phép so sánh (`GL_LESS` → GREATER...)
-  và giá trị clear, nên với ứng dụng mọi thứ vẫn như GL.
-- **W-buffer**: mặc định (`GL3DS_DEPTH_AUTO`) phép chiếu phối cảnh dùng W-buffer (độ sâu tuyến tính
-  theo khoảng cách mắt, độ chính xác đều và bảng sương mù chính xác); phép chiếu trực giao và shader
-  người dùng dùng Z-buffer. So sánh độ sâu giữa hai loại phép chiếu khác nhau trong cùng frame có thể
-  không khớp — dùng `gl3dsDepthMode(GL3DS_DEPTH_Z)` nếu cần.
-- **Polygon offset**: PICA không có thành phần theo độ dốc; `units` chính xác (đơn vị của buffer 24
-  bit), `factor` được xấp xỉ bằng 4 đơn vị cho mỗi đơn vị factor.
-- **Specular** bằng 0 ở phía khuất sáng (N.L <= 0) như GL (PICA "clamp highlights"), trừ khi dùng bảng `glMaterialLut3DS`.
-- **Chiếu sáng**: màu đèn / vật liệu bị kẹp vào [0, 1] (thanh ghi 8 bit); chỉ có một vật liệu (thiết
-  lập cho `GL_BACK` riêng bị bỏ qua); luôn là "local viewer"; không có `GL_SEPARATE_SPECULAR_COLOR`
-  (specular cộng trước khi texture, như mô hình màu đơn của GL ES 1.1); với `GL_COLOR_MATERIAL`
-  chế độ DIFFUSE hoặc AMBIENT riêng lẻ là xấp xỉ (cả ambient và diffuse cùng nhân màu đỉnh); LUT suy
-  giảm khoảng cách phủ tới nơi cường độ còn 1/256 (tối đa 1024 đơn vị). Khi bật lighting mà không bật
-  đèn nào, một đèn đen được dùng (PICA cần ít nhất một đèn).
-- **Texture**: chỉ kích thước lũy thừa 2 (8..1024); tối đa 3 unit; texture của FBO nằm trong VRAM: nội
-  dung cũ không được giữ khi gắn vào FBO, không cập nhật một phần bằng CPU (`glTexSubImage2D` trả
-  `GL_INVALID_OPERATION`) và không `glGenerateMipmap`. Tham số `GL_TEXTURE_MIN/MAX_LOD` được chấp
-  nhận nhưng không có tác dụng; nếu bộ lọc mipmap được chọn mà thiếu level, chỉ level 0 được dùng.
-- **FBO**: chỉ một color attachment là texture; không có depth texture / color renderbuffer.
-- **Stencil**: một bộ thiết lập cho cả hai mặt (không có `glStencilFuncSeparate`).
+Những thứ phần cứng không có và không mô phỏng được:
+- **Fragment shader tùy ý**: chỉ tập con hạ xuống được 6 tầng combiner (không chia, không rẽ nhánh,
+  không tính toạ độ texture theo pixel, không `gl_FragCoord`...).
+- **Texture 3D thật**; tối đa 3 unit texture lấy mẫu + 1 unit thủ tục (`GL_MAX_TEXTURE_UNITS` = 3; không
+  có mô phỏng nhiều lượt cho unit thứ 4 trở đi — dùng combiner hoặc tự vẽ nhiều lượt).
+- **Độ chính xác**: vertex shader float24, combiner 8 bit (mọi giá trị trung gian kẹp 0..1), depth 24 bit.
+- **Cube map, shadow map, chiếu phối cảnh của texture** chỉ trên unit 0. Shadow map: toạ độ (s, t) không
+  chia cho q (đúng cho đèn hướng / phép chiếu trực giao; với đèn spot hãy chia trong vertex shader),
+  chỉ phép so sánh `GL_LEQUAL`. Shadow map **chưa kiểm tra được**: bản Citra Vulkan dùng để thử để lại
+  shadow map ở độ sâu gần nhất (mọi thứ bị che); cần kiểm tra trên máy thật.
+- **Một clip plane** phần cứng (các plane khác bị bỏ qua).
+- Texture NPOT được resample (hơi mờ), `glTexSubImage` trên texture NPOT là gần đúng.
+- `GL_COLOR_MATERIAL` DIFFUSE / AMBIENT: ambient của đèn điểm có suy giảm được tính không suy giảm.
+- Màu đèn > 4 bị kẹp; specular tách riêng với màu > 1 không được nhân lại.
+- Texgen + điểm / đường / flat shading / polygon offset độ dốc (đường mở rộng trên CPU, modelview =
+  đơn vị): `GL_OBJECT_LINEAR` cho toạ độ không gian mắt.
+- Kích thước renderbuffer được làm tròn lên bội số của 8.
+- **Depth đảo ngược** và **W-buffer**: thư viện tự xử lý (`GL_LESS` → GREATER..., giá trị clear); khi
+  cần độ sâu giống hệt Z-buffer GL, dùng `gl3dsDepthMode(GL3DS_DEPTH_Z)`.
 - Trạng thái GPU chỉ thực thi khi frame được gửi: sửa buffer/texture giữa các lệnh vẽ vẫn đúng ngữ
-  nghĩa GL nhờ copy-on-write (tốn bộ nhớ tạm cho tới khi GPU xong frame).
+  nghĩa nhờ copy-on-write (tốn bộ nhớ tạm tới khi GPU xong frame).
+- Mọi kết quả là trên Citra; chưa kiểm tra trên máy 3DS thật.
 
 ## Ví dụ
 
 Mỗi thư mục trong `examples/` build ra một `.3dsx`; ảnh chụp từ Citra nằm trong `screenshots/`.
 
-| Ví dụ | Nội dung | Ảnh |
-|---|---|---|
-| `cube` | Khối lập phương có texture quay (vertex array, `glDrawArrays`, mipmap, depth, culling); màn dưới kiểm tra toạ độ cửa sổ, viewport một phần, clear có scissor. | `screenshots/cube.png` |
-| `lit_fog` | Fragment lighting: đèn hướng, đèn điểm có suy giảm, đèn spot, specular, color material; sương mù LINEAR (trên) và EXP2 (dưới); khối có texture được chiếu sáng. | `screenshots/lit_fog.png` |
-| `immediate` | `glBegin/glEnd` (gộp batch), blending, cộng màu, quad strip, alpha test, stencil; màn dưới: các blend equation, blend color, logic op XOR. | `screenshots/immediate.png` |
-| `vbo` | VBO xen kẽ + IBO 16 bit, `glBufferSubData` / `glMapBuffer` mỗi frame, IBO 8 bit, console libctru in thống kê. | `screenshots/vbo.png` |
-| `rtt` | Render vào texture (FBO + depth renderbuffer), dấu định hướng đúng quy ước GL. | `screenshots/rtt.png` |
-| `shader` | Vertex shader picasso (sóng), uniform, `glVertexAttribPointer`, combiner; point sprite bằng geometry shader từ `GL_POINTS`. | `screenshots/shader.png` |
-| `stereo` | 3D lập thể: vẽ hai mắt với `gl3dsSelectEye` + `gl3dsStereoFrustumf`, độ lệch theo thanh trượt 3D. | `screenshots/stereo.png` (Citra chế độ side-by-side) |
-| `testcard` | Mỗi ô một tính năng: mọi định dạng texture, ETC1, các chế độ texenv / combine, đa texture, texture matrix, wrap / filter / mipmap, depth func, polygon offset, clear có color mask, depth mask, stencil, alpha test, SSAA. | `screenshots/testcard.png` |
-| `stress` | Ring 16 KB + command buffer 32 KB để buộc flush GPU giữa frame (1200 lệnh vẽ / frame); texture bị ghi đè giữa hai lệnh vẽ (copy-on-write). | `screenshots/stress.png` |
+| Ví dụ | Nội dung |
+|---|---|
+| `cube` | Khối lập phương có texture quay; toạ độ cửa sổ, viewport một phần, clear có scissor. |
+| `lit_fog` | Fragment lighting: đèn hướng / điểm / spot, specular, color material; sương mù LINEAR và EXP2. |
+| `immediate` | `glBegin/glEnd` gộp batch, blending, quad strip, alpha test, stencil, blend equation, logic op. |
+| `vbo` | VBO xen kẽ + IBO 16 bit, `glBufferSubData` / `glMapBuffer` mỗi frame, IBO 8 bit. |
+| `rtt` | Render vào texture (FBO + depth renderbuffer). |
+| `shader` | Vertex shader picasso, combiner; point sprite bằng geometry shader. |
+| `stereo` | 3D lập thể với `gl3dsSelectEye` + `gl3dsStereoFrustumf`. |
+| `testcard` | Mỗi ô một tính năng (định dạng, ETC1, texenv, đa texture, NPOT, depth, stencil...). |
+| `stress` | Ring / command buffer nhỏ để buộc flush giữa frame; copy-on-write texture. |
+| `glsl` | **GLSL**: vertex wave + chiếu sáng theo đỉnh, fragment mix 2 texture × màu (nướng lúc build); màn dưới: shader biên dịch lúc chạy với `discard` (alpha test), có đo thời gian. |
+| `lines` | Điểm (kích thước, point sprite), đường (độ rộng, stipple, loop), `glPolygonMode`, flat shading, polygon offset độ dốc (decal không z-fighting). |
+| `cubemap` | Cube map: 6 mặt nhìn thẳng (đúng hướng GL), env map bằng GLSL `textureCube`, toạ độ 3D trong pipeline cố định. |
+| `texgen` | Sphere map, reflection map + cube map, object-linear / eye-linear, normal map. |
+| `proctex` | Texture thủ tục: vân gỗ, đá hoa (noise), ô vuông đồng tâm, noise động qua combiner. |
+| `fbcopy` | `glReadPixels` (kiểm tra 4 góc, kết quả trong log), `glCopyTexSubImage2D`, FBO giữ nội dung + `glTexSubImage2D` + `glGenerateMipmap`, renderbuffer màu + `glCopyTexImage2D`. |
+| `lighting2` | Specular tách riêng, color material DIFFUSE chính xác, đèn cường độ 2.5, clip plane, vật liệu mặt sau, stencil hai mặt. |
+| `legacy` | Display list (lồng nhau, `glDrawArrays` trong list), motion blur bằng accumulation buffer. |
+| `shadow` | Shadow map bằng pipeline cố định (texgen + texture matrix) và GLSL `shadow2D` (chưa kiểm tra được trên Citra). |
 
 ## Kiểm thử
 
-- `make tests`: unit test chạy trên máy tính cho phần logic thuần (toán ma trận, tile Morton và
-  chuyển định dạng texture, lật ETC1, ánh xạ `glTexEnv` → TEV, ánh xạ enum GL → PICA, LUT chiếu sáng
-  / sương mù, chuyển quad → tam giác, ánh xạ viewport).
-- Giả lập: `tools/shot.sh <ví-dụ> [giây]` chạy `examples/<ví-dụ>/<ví-dụ>.3dsx` trong một bản Citra
-  **portable** (đường dẫn `citra.exe` đặt trong biến `CITRA` hoặc file `tools/local.env`, renderer
-  Vulkan) rồi lưu `screenshots/<ví-dụ>.png` và log `screenshots/<ví-dụ>.png.err`.
-  `tools/crop.ps1` cắt và phóng to một vùng ảnh để soi.
-- Những gì Citra không mô phỏng được (thời gian GPU thật, chế độ gas của fog...) chưa được kiểm tra.
+- `make tests`: unit test trên máy tính cho phần logic thuần — ma trận, tile Morton, định dạng texture,
+  ETC1, `glTexEnv` → TEV, enum, LUT, quad → tam giác, viewport — và **trình biên dịch GLSL**: mã hóa lệnh
+  so với output của picasso; 17 vertex shader chạy trên **trình thông dịch mã PICA** (giải mã từ file
+  .shbin) và so với việc đánh giá trực tiếp GLSL trên số thực (20 bộ đầu vào ngẫu nhiên mỗi shader);
+  14 cặp vertex + fragment chạy trọn đường (interpreter → mô phỏng các tầng combiner + alpha test) so với
+  GLSL thuần (40 bộ đầu vào); các shader phải bị từ chối.
+- Giả lập: `tools/shot.sh <ví-dụ> [giây]` chạy ví dụ trong một bản Citra **portable** (Vulkan) và lưu
+  `screenshots/<ví-dụ>.png` + log `.png.err`. `tools/crop.ps1` phóng to một vùng ảnh.
+- Những gì Citra không cho kiểm tra: thời gian GPU thật, chế độ gas của fog, shadow map (xem trên).
 
-## Hiệu năng
+## Hiệu năng và chi phí của các phần mô phỏng
 
-- Không cấp phát bộ nhớ trong lệnh vẽ: mảng phía client đi vào ring linear memory (mặc định 1 MB),
-  thiết lập đỉnh dựng trên stack.
-- Trạng thái GL chỉ được đẩy xuống citro3d khi thay đổi (dirty flags), citro3d lại chỉ ghi thanh ghi
-  GPU bị đổi; cấu hình thuộc tính / giá trị cố định / hằng combiner được cache.
-- VBO được GPU đọc trực tiếp; `glBufferData` dùng orphaning để không chặn GPU.
-- Khi ring hoặc command buffer đầy, thư viện gửi phần đã ghi, chờ GPU rồi tiếp tục trong cùng frame
-  (không mất lệnh vẽ); `gl3dsGetStats().midFrameFlushes` cho biết nên tăng kích thước nào.
-- Hai biến thể vertex shader cố định (có / không chiếu sáng) nằm chung một khối code, đổi qua lại
-  không phải tải lại code shader.
+- Không cấp phát bộ nhớ trong lệnh vẽ thông thường; trạng thái chỉ được đẩy xuống khi thay đổi (dirty
+  flags); VBO được GPU đọc trực tiếp; ring / command buffer đầy → flush giữa frame, không mất lệnh vẽ.
+- GLSL: biên dịch một lần (lúc build, hoặc lúc `glCompileShader`/`glLinkProgram`); khi vẽ chỉ còn nạp
+  uniform. Hằng số combiner phụ thuộc uniform được tính lại trên CPU chỉ khi uniform fragment thay đổi.
+- **Điểm, đường, polygon mode, flat shading, polygon offset độ dốc**: mở rộng trên CPU (một phép biến đổi
+  modelview mỗi đỉnh, đỉnh mở rộng đi qua ring). Chọn CPU thay cho geometry shader nội bộ vì đây là các
+  tính năng ít đỉnh (debug, HUD, wireframe, decal), giữ nguyên một vertex shader cố định (không phải tải
+  lại mã shader mỗi lần đổi) và cho kích thước pixel / stipple / offset theo tam giác chính xác.
+- **Vật liệu mặt sau khác mặt trước** (chiếu sáng hai mặt) và **stencil hai mặt khác nhau**: vẽ **hai
+  lượt** (mặt trước rồi mặt sau) — gấp đôi chi phí GPU của lệnh vẽ đó; không xảy ra khi đã bật cull face.
+- **`glReadPixels`, `glCopyTex*`, `glAccum`, `glTexSubImage2D` trên texture render target,
+  `glGenerateMipmap` của FBO**: đồng bộ với GPU (kết thúc phần đã ghi của frame, copy GX đồng bộ) —
+  vài ms mỗi lần; không nên gọi mỗi lệnh vẽ.
+- Display list: phát lại chuỗi lệnh đã ghi (chi phí tương đương immediate mode).
+- Texgen: biến thể vertex shader thứ ba (165 lệnh, viết bằng GLSL và nướng sẵn vào thư viện), chỉ dùng
+  khi có `GL_TEXTURE_GEN_*` bật.
 
 ## Việc còn lại
 
-- **Trình biên dịch GLSL → PICA** (hiện chỉ nhận shader nhị phân picasso).
-- Điểm / đường thẳng cho pipeline cố định (geometry shader nội bộ), `glPointSize` / `glLineWidth`.
-- Cube map, depth texture (shadow map của PICA), texture thủ tục (unit 3).
-- `glReadPixels`, `glCopyTexImage2D`, `glTexSubImage2D` cho texture VRAM (qua GX TextureCopy).
-- Specular tách riêng (`GL_SEPARATE_SPECULAR_COLOR`), vật liệu mặt sau.
-- Kiểm tra trên máy 3DS thật (mọi kết quả hiện tại là trên Citra).
+- Kiểm tra trên máy 3DS thật (mọi kết quả hiện tại là trên Citra), đặc biệt shadow map.
+- Shadow map với đèn spot (chia phối cảnh theo từng pixel của PICA, độ sâu tuyến tính).
+- Mô phỏng nhiều lượt cho hơn 3 unit texture; nhiều clip plane (cắt trên CPU).
+- GLSL: vòng lặp phần cứng (`loop` của PICA) cho vòng lặp lớn, `if` bằng lệnh nhảy cho nhánh dài,
+  hướng dẫn hiệu năng chi tiết; fragment lighting đầy đủ trong GLSL đã có nhưng chưa có ví dụ.
