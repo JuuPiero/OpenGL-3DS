@@ -28,7 +28,7 @@ static void setBGR(float out[3], const float c[4], float scale = 1.0f) {
 
 void uploadLighting() {
     PicaLights& pl = G.pl;
-    if (!G.lighting) {
+    if (!lightingActive()) {
         C3D_LightEnvBind(nullptr);
         return;
     }

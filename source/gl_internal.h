@@ -21,6 +21,7 @@
 #include "core/tev.h"
 #include "core/glmap.h"
 #include "core/luts.h"
+#include "glsl/container.h"
 
 namespace gl3ds {
 
@@ -99,12 +100,18 @@ struct ShaderObj {
     bool deletePending = false;
     int refs = 0;
     const char* log = "";
+    bool logOwned = false;      // log is malloc'd
+    char* source = nullptr;     // glShaderSource (malloc'd, NUL-terminated)
+    uint32_t sourceLen = 0;
+    uint8_t* ctr = nullptr;     // GL_SHADER_BINARY_GLSL_PICA_3DS program container (malloc'd)
+    uint32_t ctrSize = 0;
 };
 
 struct ProgramObj {
     GLuint name = 0;
     ShaderObj* vs = nullptr;
     ShaderObj* gs = nullptr;
+    ShaderObj* fs = nullptr;    // GLSL fragment shader (source or program container)
     shaderProgram_s prog;
     bool progInit = false;
     bool linked = false;
@@ -119,6 +126,19 @@ struct ProgramObj {
     uint8_t ivDirty[2];
     bool boolDirty[2];
     uint16_t inputMask = 0;     // input registers declared by the vertex shader (if known)
+    // GLSL programs (program container: baked by glsl2pica or built by the runtime compiler)
+    bool glsl = false;
+    bool logOwned = false;
+    uint8_t* ctr = nullptr;               // owned copy (malloc: 8-aligned)
+    uint32_t ctrSize = 0;
+    const glsl::CtrHeader* hdr = nullptr;
+    uint32_t* shcode = nullptr;           // private copy of the .shbin (the DVLB points into it)
+    DVLB_s* dvlb = nullptr;
+    float* fsSlots = nullptr;             // fragment uniform values, hdr->fsSlots float4
+    int8_t* samplerUnit = nullptr;        // per uniform entry: GL texture unit (samplers)
+    bool fsDirty = true;
+    int clipState = -1;                   // orientation of the clip fix last written (0 FBO, 1 screen)
+    char* bindName[16];                   // glBindAttribLocation (runtime compiler)
 };
 
 struct RenderbufferObj {
@@ -413,6 +433,8 @@ bool textureMakeVram(TextureObj* t);
 void textureInitDefaults(TextureObj* t, GLuint name);
 
 // lighting / fog (lighting.cpp, fog.cpp)
+bool lightingActive();
+TextureObj* unitTexture(int u);
 void uploadLighting();
 void uploadFog();
 

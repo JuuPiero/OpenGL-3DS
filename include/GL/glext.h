@@ -51,6 +51,28 @@ extern "C" {
  * gl3dsShaderEntry(shader, index) picks another. Geometry shaders use GL_GEOMETRY_SHADER. */
 #define GL_SHADER_BINARY_PICA_3DS         0x9A30
 
+/* GL_3DS_glsl: GLSL ES 1.00 / 3.00 compiled for the PICA200.
+ * - Offline (primary path): tools/glsl2pica compiles a vertex + fragment pair into one program
+ *   container (.g3ps: PICA vertex code + texture combiner plan + uniform / attribute names).
+ *   Load it with glShaderBinary(2, {vs, fs}, GL_SHADER_BINARY_GLSL_PICA_3DS, data, size)
+ *   (or one shader object) then glLinkProgram, or directly with glProgramBinary.
+ * - At run time (optional, absent from a library built with GL3DS_NO_GLSL_COMPILER):
+ *   glShaderSource + glCompileShader + glLinkProgram build the same container on the device.
+ * The vertex shader writes gl_Position in GL clip space: the PICA clip fix is applied by the
+ * compiler (hidden uniform), do not use gl3dsFixProjection with GLSL. Fragment shaders are
+ * lowered onto the 6 texture combiner stages (see README for the accepted subset). */
+#define GL_SHADER_BINARY_GLSL_PICA_3DS    0x9A3E
+#define GL_PROGRAM_BINARY_GLSL_PICA_3DS   0x9A3F
+#define GL_PROGRAM_BINARY_LENGTH          0x8741
+#define GL_NUM_PROGRAM_BINARY_FORMATS     0x87FE
+#define GL_PROGRAM_BINARY_FORMATS         0x87FF
+#define GL_NUM_SHADER_BINARY_FORMATS      0x8DF9
+#define GL_SHADER_BINARY_FORMATS          0x8DF8
+#define GL_SHADER_COMPILER                0x8DFA
+GLAPI void GLAPIENTRY glProgramBinary(GLuint program, GLenum binaryFormat, const void* binary, GLsizei length);
+GLAPI void GLAPIENTRY glGetProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary);
+GLAPI void GLAPIENTRY glGetShaderSource(GLuint shader, GLsizei bufSize, GLsizei* length, GLchar* source);
+
 
 GLAPI GLuint GLAPIENTRY glCreateShader(GLenum type);
 GLAPI void GLAPIENTRY glDeleteShader(GLuint shader);

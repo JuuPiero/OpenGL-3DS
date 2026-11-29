@@ -7,6 +7,9 @@
 // is shared by every program).
 #include "gl_internal.h"
 #include "ff_shbin.h"
+#ifndef GL3DS_NO_GLSL_COMPILER
+#include "glsl/glsl.h"
+#endif
 #include <cstdlib>
 #include <cstdio>
 
@@ -41,9 +44,33 @@ static GLuint allocProgramName() {
     }
 }
 
+[[maybe_unused]] static void setShaderLog(ShaderObj* s, char* log) {
+    if (s->logOwned) free((void*)s->log);
+    s->log = log ? log : "";
+    s->logOwned = log != nullptr;
+}
+static void setShaderLogConst(ShaderObj* s, const char* log) {
+    if (s->logOwned) free((void*)s->log);
+    s->log = log;
+    s->logOwned = false;
+}
+[[maybe_unused]] static void setProgramLog(ProgramObj* p, char* log) {
+    if (p->logOwned) free((void*)p->log);
+    p->log = log ? log : "";
+    p->logOwned = log != nullptr;
+}
+static void setProgramLogConst(ProgramObj* p, const char* log) {
+    if (p->logOwned) free((void*)p->log);
+    p->log = log;
+    p->logOwned = false;
+}
+
 static void freeShader(ShaderObj* s) {
     if (s->dvlb) DVLB_Free(s->dvlb);
     free(s->code);
+    free(s->source);
+    free(s->ctr);
+    setShaderLogConst(s, "");
     G.shaders.set(s->name, nullptr);
     freeObj(s);
 }
@@ -67,12 +94,132 @@ static uint16_t inputMaskOf(DVLE_s* dvle) {
 
 static ProgramObj* programOf(GLuint name) { return G.programs.get(name); }
 
+// ---------------------------------------------------------------------- GLSL program containers
+
+static void freeGlslState(ProgramObj* p) {
+    if (p->dvlb) DVLB_Free(p->dvlb);
+    free(p->shcode);
+    free(p->ctr);
+    free(p->fsSlots);
+    free(p->samplerUnit);
+    p->dvlb = nullptr;
+    p->shcode = nullptr;
+    p->ctr = nullptr;
+    p->ctrSize = 0;
+    p->hdr = nullptr;
+    p->fsSlots = nullptr;
+    p->samplerUnit = nullptr;
+    p->glsl = false;
+}
+
 static void destroyProgram(ProgramObj* p) {
     if (p->progInit) shaderProgramFree(&p->prog);
     releaseShaderRef(p->vs);
     releaseShaderRef(p->gs);
+    freeGlslState(p);
+    for (int i = 0; i < 16; i++) free(p->bindName[i]);
+    setProgramLogConst(p, "");
     G.programs.set(p->name, nullptr);
     freeObj(p);
+}
+
+// The DVLE of the program's vertex shader (picasso binary or GLSL container).
+static DVLE_s* vsDvle(ProgramObj* p) {
+    if (p->glsl) return &p->dvlb->DVLE[0];
+    return &p->vs->dvlb->DVLE[p->vs->entry];
+}
+
+static const char* ctrName(const glsl::CtrHeader* h, uint32_t off) { return (const char*)h + h->strOff + off; }
+static const glsl::CtrUniform* ctrUniforms(const glsl::CtrHeader* h) { return (const glsl::CtrUniform*)((const uint8_t*)h + h->unifOff); }
+static const glsl::CtrAttrib* ctrAttribs(const glsl::CtrHeader* h) { return (const glsl::CtrAttrib*)((const uint8_t*)h + h->attrOff); }
+
+// Loads a program container into `p` (takes a private copy). Returns false (log set) if invalid.
+static bool loadContainer(ProgramObj* p, const void* data, uint32_t size) {
+    freeGlslState(p);
+    uint8_t* copy = (uint8_t*)malloc(size ? size : 1);
+    if (!copy) { setProgramLogConst(p, "out of memory"); return false; }
+    memcpy(copy, data, size);
+    const glsl::CtrHeader* h = glsl::ctrCheck(copy, size);
+    if (!h) { free(copy); setProgramLogConst(p, "not a valid GL_SHADER_BINARY_GLSL_PICA_3DS program container (rebuild it with this version of glsl2pica)"); return false; }
+    p->ctr = copy;
+    p->ctrSize = size;
+    p->hdr = h;
+    p->shcode = (uint32_t*)malloc((h->shbinSize + 3) & ~3u);
+    if (!p->shcode) { freeGlslState(p); setProgramLogConst(p, "out of memory"); return false; }
+    memcpy(p->shcode, copy + h->shbinOff, h->shbinSize);
+    p->dvlb = DVLB_ParseFile(p->shcode, h->shbinSize);
+    if (!p->dvlb || !p->dvlb->numDVLE) { freeGlslState(p); setProgramLogConst(p, "invalid vertex shader in the program container"); return false; }
+    p->fsSlots = (float*)calloc(h->fsSlots ? h->fsSlots * 4 : 1, sizeof(float));
+    p->samplerUnit = (int8_t*)calloc(h->unifCount ? h->unifCount : 1, 1);
+    if (!p->fsSlots || !p->samplerUnit) { freeGlslState(p); setProgramLogConst(p, "out of memory"); return false; }
+    shaderProgramInit(&p->prog);
+    p->progInit = true;
+    if (shaderProgramSetVsh(&p->prog, &p->dvlb->DVLE[0]) < 0) { freeGlslState(p); setProgramLogConst(p, "invalid vertex shader"); return false; }
+    uint16_t mask = 0;
+    const glsl::CtrAttrib* at = ctrAttribs(h);
+    for (uint32_t i = 0; i < h->attrCount; i++)
+        for (int r = 0; r < at[i].regs; r++) mask |= (uint16_t)(1u << (at[i].reg + r));
+    p->inputMask = mask;
+    p->glsl = true;
+    p->fsDirty = true;
+    p->clipState = -1;
+    return true;
+}
+
+// "name", "name[i]", "s.field", "arr[i].field": entry * 256 + element, or -1.
+static int glslFindUniform(const glsl::CtrHeader* h, const char* name) {
+    const glsl::CtrUniform* U = ctrUniforms(h);
+    for (uint32_t i = 0; i < h->unifCount; i++)
+        if (!strcmp(ctrName(h, U[i].name), name)) return (int)i * 256;
+    const char* br = strrchr(name, '[');
+    if (!br || br[strlen(br) - 1] != ']') return -1;
+    size_t len = (size_t)(br - name);
+    int idx = atoi(br + 1);
+    for (uint32_t i = 0; i < h->unifCount; i++) {
+        const char* n = ctrName(h, U[i].name);
+        if (strlen(n) == len && !strncmp(n, name, len)) {
+            if (idx < 0 || idx >= U[i].count || idx > 255) return -1;
+            return (int)i * 256 + idx;
+        }
+    }
+    return -1;
+}
+
+// glUniform* on a GLSL program: `count` vectors of `comps` floats from location loc.
+static void glslSetFloats(ProgramObj* p, GLint loc, int count, int comps, const float* v) {
+    const glsl::CtrHeader* h = p->hdr;
+    uint32_t entry = (uint32_t)loc >> 8;
+    int elem = loc & 255;
+    if (entry >= h->unifCount) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    const glsl::CtrUniform& u = ctrUniforms(h)[entry];
+    if (u.base >= 4 /* samplers */) {
+        p->samplerUnit[entry] = (int8_t)(v[0] < 0 ? 0 : v[0] > 2 ? 2 : (int)v[0]);
+        if (p == G.program) G.dirty |= D_TEXTURES | D_TEXENV;
+        return;
+    }
+    int stride = u.regStride ? u.regStride : 1;
+    int maxVec = (u.count - elem) * stride;
+    if (count > maxVec) count = maxVec;
+    for (int i = 0; i < count; i++) {
+        int r = elem * stride + i;
+        if (u.vsReg >= 0 && u.vsReg + r < 96) {
+            C3D_FVec& d = p->fv[0][u.vsReg + r];
+            if (comps > 0) d.x = v[i * comps + 0];
+            if (comps > 1) d.y = v[i * comps + 1];
+            if (comps > 2) d.z = v[i * comps + 2];
+            if (comps > 3) d.w = v[i * comps + 3];
+            p->fvDirty[0][(u.vsReg + r) >> 5] |= 1u << ((u.vsReg + r) & 31);
+        }
+        if (u.fsSlot >= 0 && (uint32_t)(u.fsSlot + r) < h->fsSlots) {
+            float* d = p->fsSlots + (u.fsSlot + r) * 4;
+            for (int c = 0; c < comps && c < 4; c++) d[c] = v[i * comps + c];
+            p->fsDirty = true;
+        }
+    }
+    if (p == G.program) {
+        if (u.vsReg >= 0) G.dirty |= D_UNIFORMS;
+        if (u.fsSlot >= 0) G.dirty |= D_TEXENV | D_ALPHATEST;
+    }
 }
 
 // Uniform lookup by name, with "name[i]" for array elements. Returns -1 if unknown.
@@ -111,7 +258,7 @@ void uploadUserUniforms() {
     for (int s = 0; s < 2; s++) {
         if (s == 1 && !p->gs) break;
         GPU_SHADER_TYPE type = s ? GPU_GEOMETRY_SHADER : GPU_VERTEX_SHADER;
-        DVLE_s* dvle = s ? p->gs->dvlb->DVLE + p->gs->entry : p->vs->dvlb->DVLE + p->vs->entry;
+        DVLE_s* dvle = s ? p->gs->dvlb->DVLE + p->gs->entry : vsDvle(p);
         for (u32 i = 0; i < dvle->uniformTableSize; i++) {
             const DVLE_uniformEntry_s& u = dvle->uniformTableData[i];
             if (u.startReg >= 0x10 && u.startReg < 0x70) {
@@ -145,6 +292,7 @@ static void setFloats(GLint loc, int count, int comps, const float* v) {
     ProgramObj* p = G.program;
     if (loc == -1) return;
     if (!p || !p->linked) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    if (p->glsl) { flushImmediate(); glslSetFloats(p, loc, count, comps, v); return; }
     int s = (loc & kGeomFlag) ? 1 : 0;
     int reg = loc & 0xFFF;
     flushImmediate();
@@ -183,6 +331,7 @@ static void setInts(GLint loc, int count, int comps, const GLint* v) {
     for (int i = 0; i < n; i++) f[i] = (float)v[i];
     // integer registers take the values as integers
     ProgramObj* p = G.program;
+    if (p && p->linked && p->glsl && loc != -1) { setFloats(loc, n / comps, comps, f); return; }
     int reg = loc & 0xFFF;
     if (p && p->linked && loc != -1 && reg >= 0x60 && reg < 0x64) {
         int s = (loc & kGeomFlag) ? 1 : 0;
@@ -195,10 +344,10 @@ static void setInts(GLint loc, int count, int comps, const GLint* v) {
 }
 
 static void setMatrix(GLint loc, int count, int n, GLboolean transpose, const float* v) {
-    float rows[16 * 4];
-    if (count > 4) count = 4;
+    float rows[24 * 16];
+    if (count > 24) count = 24;
     // a PICA register per matrix row; GL data is column-major unless transposed
-    float tmp[64];
+    float tmp[24 * 16];
     for (int m = 0; m < count; m++) {
         const float* src = v + m * n * n;
         for (int r = 0; r < n; r++)
@@ -242,14 +391,43 @@ void glDeleteShader(GLuint name) {
 GLboolean glIsShader(GLuint name) { return G.shaders.get(name) != nullptr; }
 
 void glShaderBinary(GLsizei count, const GLuint* shaders, GLenum binaryformat, const void* binary, GLsizei length) {
-    if (binaryformat != GL_SHADER_BINARY_PICA_3DS) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    if (binaryformat != GL_SHADER_BINARY_PICA_3DS && binaryformat != GL_SHADER_BINARY_GLSL_PICA_3DS) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     if (count < 1 || length <= 0 || !binary) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (binaryformat == GL_SHADER_BINARY_GLSL_PICA_3DS) {
+        // a program container: every shader object given gets a copy (linked as a pair)
+        uint8_t* aligned = (uint8_t*)malloc((size_t)length);
+        if (!aligned) { GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+        memcpy(aligned, binary, (size_t)length);
+        bool ok = glsl::ctrCheck(aligned, (uint32_t)length) != nullptr;
+        for (GLsizei i = 0; i < count; i++) {
+            ShaderObj* s = G.shaders.get(shaders[i]);
+            if (!s) { GL3DS_ERR(GL_INVALID_VALUE); break; }
+            free(s->ctr);
+            s->ctr = nullptr;
+            s->ctrSize = 0;
+            if (!ok) {
+                s->compiled = false;
+                setShaderLogConst(s, "not a valid GL_SHADER_BINARY_GLSL_PICA_3DS program container (rebuild it with this version of glsl2pica)");
+                continue;
+            }
+            s->ctr = (uint8_t*)malloc((size_t)length);
+            if (!s->ctr) { GL3DS_ERR(GL_OUT_OF_MEMORY); break; }
+            memcpy(s->ctr, aligned, (size_t)length);
+            s->ctrSize = (uint32_t)length;
+            if (s->dvlb) { DVLB_Free(s->dvlb); s->dvlb = nullptr; free(s->code); s->code = nullptr; }
+            s->compiled = true;
+            setShaderLogConst(s, "");
+        }
+        free(aligned);
+        if (!ok) GL3DS_ERR(GL_INVALID_VALUE);
+        return;
+    }
     for (GLsizei i = 0; i < count; i++) {
         ShaderObj* s = G.shaders.get(shaders[i]);
         if (!s) { GL3DS_ERR(GL_INVALID_VALUE); return; }
         if (s->type == GL_FRAGMENT_SHADER) {
             s->compiled = false;
-            s->log = "the PICA200 has no fragment shaders: use the GL_3DS_texture_combiners stages";
+            setShaderLogConst(s, "the PICA200 has no fragment shaders: use the GL_3DS_texture_combiners stages, or GLSL (GL_SHADER_BINARY_GLSL_PICA_3DS)");
             GL3DS_ERR(GL_INVALID_OPERATION);
             return;
         }
@@ -262,16 +440,18 @@ void glShaderBinary(GLsizei count, const GLuint* shaders, GLenum binaryformat, c
             if (dvlb) DVLB_Free(dvlb);
             free(code);
             s->compiled = false;
-            s->log = "not a valid PICA shader binary";
+            setShaderLogConst(s, "not a valid PICA shader binary");
             continue;
         }
         if (s->dvlb) DVLB_Free(s->dvlb);
         free(s->code);
+        free(s->ctr);
+        s->ctr = nullptr;
         s->code = code;
         s->dvlb = dvlb;
         s->entry = 0;
         s->compiled = true;
-        s->log = "";
+        setShaderLogConst(s, "");
     }
 }
 
@@ -282,16 +462,58 @@ void gl3dsShaderEntry(GLuint shader, GLint index) {
 }
 
 void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* string, const GLint* length) {
-    (void)count; (void)string; (void)length;
     ShaderObj* s = G.shaders.get(shader);
     if (!s) { GL3DS_ERR(GL_INVALID_VALUE); return; }
-    s->log = "GLSL is not supported: give a picasso shader binary to glShaderBinary (GL_SHADER_BINARY_PICA_3DS)";
+    if (count < 0 || (count > 0 && !string)) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    size_t total = 0;
+    for (GLsizei i = 0; i < count; i++) {
+        if (!string[i]) continue;
+        total += (length && length[i] >= 0) ? (size_t)length[i] : strlen(string[i]);
+    }
+    char* src = (char*)malloc(total + 1);
+    if (!src) { GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+    size_t o = 0;
+    for (GLsizei i = 0; i < count; i++) {
+        if (!string[i]) continue;
+        size_t n = (length && length[i] >= 0) ? (size_t)length[i] : strlen(string[i]);
+        memcpy(src + o, string[i], n);
+        o += n;
+    }
+    src[o] = 0;
+    free(s->source);
+    s->source = src;
+    s->sourceLen = (uint32_t)o;
+    s->compiled = false;
+}
+
+void glGetShaderSource(GLuint shader, GLsizei bufSize, GLsizei* length, GLchar* source) {
+    ShaderObj* s = G.shaders.get(shader);
+    if (!s) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    GLsizei n = s->source ? (GLsizei)s->sourceLen : 0;
+    if (bufSize <= 0) { if (length) *length = 0; return; }
+    if (n > bufSize - 1) n = bufSize - 1;
+    if (n) memcpy(source, s->source, (size_t)n);
+    source[n] = 0;
+    if (length) *length = n;
 }
 
 void glCompileShader(GLuint shader) {
     ShaderObj* s = G.shaders.get(shader);
     if (!s) { GL3DS_ERR(GL_INVALID_VALUE); return; }
-    // GLSL compilation is not available; a binary shader is already "compiled"
+    if (!s->source) return;  // a binary shader is already "compiled"
+    if (s->type == GL_GEOMETRY_SHADER) {
+        s->compiled = false;
+        setShaderLogConst(s, "GLSL geometry shaders are not supported: use a picasso binary (GL_SHADER_BINARY_PICA_3DS)");
+        return;
+    }
+#ifndef GL3DS_NO_GLSL_COMPILER
+    char* log = nullptr;
+    s->compiled = glsl::checkShader(s->type == GL_FRAGMENT_SHADER ? 1 : 0, s->source, s->sourceLen, &log);
+    setShaderLog(s, log);
+#else
+    s->compiled = false;
+    setShaderLogConst(s, "this Opengl3DS build has no GLSL compiler (GL3DS_NO_GLSL_COMPILER): bake the shaders with tools/glsl2pica and load them with glShaderBinary(GL_SHADER_BINARY_GLSL_PICA_3DS)");
+#endif
 }
 
 void glReleaseShaderCompiler(void) {}
@@ -304,7 +526,7 @@ void glGetShaderiv(GLuint shader, GLenum pname, GLint* params) {
         case GL_DELETE_STATUS: *params = s->deletePending; break;
         case GL_COMPILE_STATUS: *params = s->compiled; break;
         case GL_INFO_LOG_LENGTH: *params = s->log[0] ? (GLint)strlen(s->log) + 1 : 0; break;
-        case GL_SHADER_SOURCE_LENGTH: *params = 0; break;
+        case GL_SHADER_SOURCE_LENGTH: *params = s->source ? (GLint)s->sourceLen + 1 : 0; break;
         default: GL3DS_ERR(GL_INVALID_ENUM);
     }
 }
@@ -352,8 +574,7 @@ void glAttachShader(GLuint program, GLuint shader) {
     ProgramObj* p = programOf(program);
     ShaderObj* s = G.shaders.get(shader);
     if (!p || !s) { GL3DS_ERR(GL_INVALID_VALUE); return; }
-    ShaderObj** slot = s->type == GL_GEOMETRY_SHADER ? &p->gs : s->type == GL_VERTEX_SHADER ? &p->vs : nullptr;
-    if (!slot) return;  // fragment shader objects are accepted and ignored
+    ShaderObj** slot = s->type == GL_GEOMETRY_SHADER ? &p->gs : s->type == GL_VERTEX_SHADER ? &p->vs : &p->fs;
     if (*slot) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
     *slot = s;
     s->refs++;
@@ -365,13 +586,13 @@ void glDetachShader(GLuint program, GLuint shader) {
     if (!p || !s) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     if (p->vs == s) p->vs = nullptr;
     else if (p->gs == s) p->gs = nullptr;
+    else if (p->fs == s) p->fs = nullptr;
     else { GL3DS_ERR(GL_INVALID_OPERATION); return; }
     releaseShaderRef(s);
 }
 
-void glLinkProgram(GLuint program) {
-    ProgramObj* p = programOf(program);
-    if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+// Unbinds `p` from citro3d (waits for the GPU) before its shader data changes.
+static void programRelease(ProgramObj* p) {
     flushImmediate();
     if (G.boundUser == p) {
         gpuFlushAndWait();
@@ -382,28 +603,93 @@ void glLinkProgram(GLuint program) {
         p->progInit = false;
     }
     p->linked = false;
-    if (!p->vs || !p->vs->compiled) { p->log = "no compiled vertex shader attached"; return; }
-    if (p->gs && !p->gs->compiled) { p->log = "the geometry shader is not compiled"; return; }
-    shaderProgramInit(&p->prog);
-    p->progInit = true;
-    DVLE_s* vs = &p->vs->dvlb->DVLE[p->vs->entry];
-    if (shaderProgramSetVsh(&p->prog, vs) < 0) { p->log = "invalid vertex shader"; return; }
-    if (p->gs) {
-        DVLE_s* gs = &p->gs->dvlb->DVLE[p->gs->entry];
-        if (gs->type != GEOMETRY_SHDR || shaderProgramSetGsh(&p->prog, gs, (u8)p->gsStride) < 0) {
-            p->log = "invalid geometry shader";
-            return;
-        }
-    }
-    p->inputMask = inputMaskOf(vs);
+}
+
+static void programLinked(ProgramObj* p) {
     p->linked = true;
-    p->log = "";
     for (int s = 0; s < 2; s++) {
         memset(p->fvDirty[s], 0xFF, sizeof(p->fvDirty[s]));
         p->ivDirty[s] = 0xF;
         p->boolDirty[s] = true;
     }
-    if (G.program == p) markDirty(D_PROGRAM | D_UNIFORMS);
+    if (G.program == p) markDirty(D_PROGRAM | D_UNIFORMS | D_TEXENV | D_TEXTURES | D_ALPHATEST | D_LIGHTING);
+}
+
+void glLinkProgram(GLuint program) {
+    ProgramObj* p = programOf(program);
+    if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    programRelease(p);
+    freeGlslState(p);
+    // GLSL: a baked container, or sources compiled on the device
+    ShaderObj* cs = (p->vs && p->vs->ctr) ? p->vs : (p->fs && p->fs->ctr) ? p->fs : nullptr;
+    if (cs) {
+        if (p->gs) { setProgramLogConst(p, "a GLSL program cannot have a geometry shader"); return; }
+        if (!loadContainer(p, cs->ctr, cs->ctrSize)) return;
+        setProgramLogConst(p, "");
+        programLinked(p);
+        return;
+    }
+    if (p->vs && p->vs->source) {
+#ifndef GL3DS_NO_GLSL_COMPILER
+        if (!p->vs->compiled) { setProgramLogConst(p, "the vertex shader is not compiled"); return; }
+        if (p->fs && !p->fs->compiled) { setProgramLogConst(p, "the fragment shader is not compiled"); return; }
+        if (p->gs) { setProgramLogConst(p, "a GLSL program cannot have a geometry shader"); return; }
+        glsl::AttribBinding binds[16];
+        int nb = 0;
+        for (int i = 0; i < 16; i++)
+            if (p->bindName[i]) { binds[nb].name = p->bindName[i]; binds[nb].index = i; nb++; }
+        size_t size = 0;
+        char* log = nullptr;
+        uint8_t* ctr = glsl::buildProgram(p->vs->source, p->vs->sourceLen, p->fs && p->fs->source ? p->fs->source : nullptr,
+                                          p->fs && p->fs->source ? p->fs->sourceLen : 0, binds, nb, &size, &log);
+        setProgramLog(p, log);
+        if (!ctr) return;
+        bool ok = loadContainer(p, ctr, (uint32_t)size);
+        free(ctr);
+        if (!ok) return;
+        programLinked(p);
+#else
+        setProgramLogConst(p, "this Opengl3DS build has no GLSL compiler (GL3DS_NO_GLSL_COMPILER)");
+#endif
+        return;
+    }
+    if (!p->vs || !p->vs->compiled || !p->vs->dvlb) { setProgramLogConst(p, "no compiled vertex shader attached"); return; }
+    if (p->gs && (!p->gs->compiled || !p->gs->dvlb)) { setProgramLogConst(p, "the geometry shader is not compiled"); return; }
+    shaderProgramInit(&p->prog);
+    p->progInit = true;
+    DVLE_s* vs = &p->vs->dvlb->DVLE[p->vs->entry];
+    if (shaderProgramSetVsh(&p->prog, vs) < 0) { setProgramLogConst(p, "invalid vertex shader"); return; }
+    if (p->gs) {
+        DVLE_s* gs = &p->gs->dvlb->DVLE[p->gs->entry];
+        if (gs->type != GEOMETRY_SHDR || shaderProgramSetGsh(&p->prog, gs, (u8)p->gsStride) < 0) {
+            setProgramLogConst(p, "invalid geometry shader");
+            return;
+        }
+    }
+    p->inputMask = inputMaskOf(vs);
+    setProgramLogConst(p, "");
+    programLinked(p);
+}
+
+void glProgramBinary(GLuint program, GLenum binaryFormat, const void* binary, GLsizei length) {
+    ProgramObj* p = programOf(program);
+    if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (binaryFormat != GL_PROGRAM_BINARY_GLSL_PICA_3DS && binaryFormat != GL_SHADER_BINARY_GLSL_PICA_3DS) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    if (!binary || length <= 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    programRelease(p);
+    if (!loadContainer(p, binary, (uint32_t)length)) return;
+    setProgramLogConst(p, "");
+    programLinked(p);
+}
+
+void glGetProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary) {
+    ProgramObj* p = programOf(program);
+    if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (!p->glsl || !p->ctr) { GL3DS_ERR(GL_INVALID_OPERATION); if (length) *length = 0; return; }
+    if (bufSize < (GLsizei)p->ctrSize) { GL3DS_ERR(GL_INVALID_OPERATION); if (length) *length = 0; return; }
+    memcpy(binary, p->ctr, p->ctrSize);
+    if (length) *length = (GLsizei)p->ctrSize;
+    if (binaryFormat) *binaryFormat = GL_PROGRAM_BINARY_GLSL_PICA_3DS;
 }
 
 void glUseProgram(GLuint program) {
@@ -417,7 +703,7 @@ void glUseProgram(GLuint program) {
     if (G.program == p) return;
     ProgramObj* old = G.program;
     G.program = p;
-    markDirty(D_PROGRAM | D_UNIFORMS | D_MATRICES | D_TEXENV | D_TEXTURES | D_DEPTHMAP);
+    markDirty(D_PROGRAM | D_UNIFORMS | D_MATRICES | D_TEXENV | D_TEXTURES | D_DEPTHMAP | D_ALPHATEST | D_LIGHTING);
     if (old && old->deletePending) {
         if (G.boundUser == old) {
             gpuFlushAndWait();
@@ -439,14 +725,19 @@ void glGetProgramiv(GLuint program, GLenum pname, GLint* params) {
         case GL_LINK_STATUS: *params = p->linked; break;
         case GL_VALIDATE_STATUS: *params = p->linked; break;
         case GL_INFO_LOG_LENGTH: *params = p->log[0] ? (GLint)strlen(p->log) + 1 : 0; break;
-        case GL_ATTACHED_SHADERS: *params = (p->vs ? 1 : 0) + (p->gs ? 1 : 0); break;
-        case GL_ACTIVE_UNIFORMS: *params = p->vs && p->vs->dvlb ? (GLint)p->vs->dvlb->DVLE[p->vs->entry].uniformTableSize : 0; break;
+        case GL_ATTACHED_SHADERS: *params = (p->vs ? 1 : 0) + (p->gs ? 1 : 0) + (p->fs ? 1 : 0); break;
+        case GL_ACTIVE_UNIFORMS:
+            if (p->glsl) *params = (GLint)p->hdr->unifCount;
+            else *params = p->vs && p->vs->dvlb ? (GLint)p->vs->dvlb->DVLE[p->vs->entry].uniformTableSize : 0;
+            break;
         case GL_ACTIVE_ATTRIBUTES: {
             int n = 0;
             for (int i = 0; i < 16; i++) n += (p->inputMask >> i) & 1;
+            if (p->glsl) n = (int)p->hdr->attrCount;
             *params = n;
             break;
         }
+        case GL_PROGRAM_BINARY_LENGTH: *params = p->glsl ? (GLint)p->ctrSize : 0; break;
         default: GL3DS_ERR(GL_INVALID_ENUM);
     }
 }
@@ -466,6 +757,7 @@ GLint glGetUniformLocation(GLuint program, const GLchar* name) {
     ProgramObj* p = programOf(program);
     if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return -1; }
     if (!p->linked) { GL3DS_ERR(GL_INVALID_OPERATION); return -1; }
+    if (p->glsl) return glslFindUniform(p->hdr, name);
     int r = findUniform(&p->vs->dvlb->DVLE[p->vs->entry], name);
     if (r >= 0) return r;
     if (p->gs) {
@@ -479,14 +771,27 @@ GLint glGetAttribLocation(GLuint program, const GLchar* name) {
     ProgramObj* p = programOf(program);
     if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return -1; }
     if (!p->linked) { GL3DS_ERR(GL_INVALID_OPERATION); return -1; }
+    if (p->glsl) {
+        const glsl::CtrAttrib* at = ctrAttribs(p->hdr);
+        for (uint32_t i = 0; i < p->hdr->attrCount; i++)
+            if (!strcmp(ctrName(p->hdr, at[i].name), name)) return at[i].reg;
+        return -1;
+    }
     return findInput(&p->vs->dvlb->DVLE[p->vs->entry], name);
 }
 
 void glBindAttribLocation(GLuint program, GLuint index, const GLchar* name) {
-    // input registers are fixed by the shader binary (v0..v15): binding is a no-op
-    (void)name;
-    if (!programOf(program)) { GL3DS_ERR(GL_INVALID_VALUE); return; }
-    if (index >= 16) GL3DS_ERR(GL_INVALID_VALUE);
+    // picasso binaries fix their input registers (v0..v15): binding is a no-op there; GLSL
+    // compiled on the device honours it at the next glLinkProgram (baked containers: glsl2pica -b)
+    ProgramObj* p = programOf(program);
+    if (!p) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (index >= 16 || !name) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    for (int i = 0; i < 16; i++)
+        if (p->bindName[i] && !strcmp(p->bindName[i], name)) { free(p->bindName[i]); p->bindName[i] = nullptr; }
+    free(p->bindName[index]);
+    size_t n = strlen(name);
+    p->bindName[index] = (char*)malloc(n + 1);
+    if (p->bindName[index]) memcpy(p->bindName[index], name, n + 1);
 }
 
 void glUniform1f(GLint l, GLfloat a) { float v[1] = {a}; setFloats(l, 1, 1, v); }

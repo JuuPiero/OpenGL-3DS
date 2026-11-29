@@ -11,12 +11,12 @@ else
 HOSTCXX ?= g++
 endif
 
-SRC  := $(wildcard ../source/core/*.cpp) $(wildcard *.cpp)
+SRC  := $(wildcard ../source/core/*.cpp) $(wildcard ../source/glsl/*.cpp) $(wildcard *.cpp)
 OUT  := out/gl3ds_tests.exe
 
 all: $(OUT)
 
-$(OUT): $(SRC) $(wildcard ../source/core/*.h) $(wildcard *.h)
+$(OUT): $(SRC) $(wildcard ../source/core/*.h) $(wildcard ../source/glsl/*.h) $(wildcard *.h)
 	@mkdir -p out
 	$(HOSTCXX) -std=c++17 -O1 -g -Wall -Wextra -Wno-unused-parameter -static -I../include -I../source -o $@ $(SRC)
 

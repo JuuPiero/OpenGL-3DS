@@ -151,10 +151,95 @@ static void bindProgram() {
     }
 }
 
+// GLSL program with a fragment plan (program container)?
+static const glsl::CtrFs* glslFs() {
+    ProgramObj* p = G.program;
+    if (p && p->linked && p->glsl && (p->hdr->fs.flags & glsl::FS_PRESENT)) return &p->hdr->fs;
+    return nullptr;
+}
+
+// Texture object sampled by PICA unit u (GLSL programs map units to sampler uniforms).
+TextureObj* unitTexture(int u) {
+    if (const glsl::CtrFs* fs = glslFs()) {
+        const glsl::CtrUnit& cu = fs->units[u];
+        if (!cu.kind || cu.uniform < 0) return nullptr;
+        int gl = G.program->samplerUnit[cu.uniform];
+        return G.bound2D[gl < 0 || gl > 2 ? 0 : gl];
+    }
+    return G.bound2D[u];
+}
+
+// Hidden clip-fix uniform of GLSL vertex shaders: x' = sx x + rx y, y' = sy y + ry x.
+static void glslClipFix(ProgramObj* p) {
+    int reg = p->hdr->clipFixReg;
+    int rot = G.curRotated ? 1 : 0;
+    if (reg < 0 || reg >= 96 || p->clipState == rot) return;
+    C3D_FVec& v = p->fv[0][reg];
+    if (rot) { v.x = 0; v.y = 0; v.z = 1; v.w = -1; }
+    else { v.x = 1; v.y = 1; v.z = 0; v.w = 0; }
+    p->fvDirty[0][reg >> 5] |= 1u << (reg & 31);
+    p->clipState = rot;
+    G.dirty |= D_UNIFORMS;
+}
+
+static uint8_t unorm8(float f) { return (uint8_t)(f <= 0 ? 0 : f >= 1 ? 255 : (int)(f * 255.0f + 0.5f)); }
+
+// Combiner stages of a GLSL fragment plan (uniform expressions evaluated here).
+static void glslTev(const glsl::CtrFs* fs, TevProgram* prog) {
+    ProgramObj* p = G.program;
+    const glsl::CtrNode* nodes = (const glsl::CtrNode*)((const uint8_t*)p->hdr + p->hdr->nodesOff);
+    prog->count = (int)fs->nstages;
+    for (int i = 0; i < 6; i++) {
+        TevStage& s = prog->stages[i];
+        if (i >= (int)fs->nstages) { tevStageInit(&s); continue; }
+        const glsl::CtrStage& c = fs->st[i];
+        s.srcRgb = c.srcRgb; s.srcAlpha = c.srcAlpha;
+        s.opRgb = c.opRgb; s.opAlpha = c.opAlpha;
+        s.funcRgb = c.funcRgb; s.funcAlpha = c.funcAlpha;
+        s.scaleRgb = c.scaleRgb; s.scaleAlpha = c.scaleAlpha;
+        uint32_t color = c.color;
+        for (int l = 0; l < 4; l++) {
+            if (c.constNode[l] < 0) continue;
+            float v = glsl::ctrEvalNode(nodes, c.constNode[l], p->fsSlots);
+            color = (color & ~(0xFFu << (8 * l))) | ((uint32_t)unorm8(v) << (8 * l));
+        }
+        s.color = color;
+    }
+    prog->bufferWriteRgb = fs->bufRgb;
+    prog->bufferWriteAlpha = fs->bufAlpha;
+    p->fsDirty = false;
+}
+
+static void applyAlphaTest() {
+    if (const glsl::CtrFs* fs = glslFs()) {
+        if (fs->alphaTest) {
+            float ref = fs->alphaRef;
+            if (fs->alphaRefNode >= 0)
+                ref = glsl::ctrEvalNode((const glsl::CtrNode*)((const uint8_t*)G.program->hdr + G.program->hdr->nodesOff), fs->alphaRefNode, G.program->fsSlots);
+            C3D_AlphaTest(true, (GPU_TESTFUNC)fs->alphaFunc, unorm8(ref));
+            return;
+        }
+    }
+    C3D_AlphaTest(G.alphaTest, (GPU_TESTFUNC)mapCompareFunc(G.alphaFunc), clampUnorm8(G.alphaRef));
+}
+
+// Fragment lighting is on for the fixed pipeline / picasso programs with GL_LIGHTING, and for
+// GLSL programs whose fragment shader reads gl3ds_FragmentPrimary/SecondaryColor.
+bool lightingActive() {
+    ProgramObj* p = G.program;
+    if (p && p->linked && p->glsl && (p->hdr->fs.flags & glsl::FS_PRESENT)) return (p->hdr->fs.flags & glsl::FS_LIGHTING) != 0;
+    return G.lighting;
+}
+
 // Texture units sampled by the fixed-function path (enabled + complete) or named by the
 // custom combiners.
 uint8_t usedTextureUnits() {
     uint8_t mask = 0;
+    if (const glsl::CtrFs* fs = glslFs()) {
+        for (int u = 0; u < 3; u++)
+            if (fs->units[u].kind && textureComplete(unitTexture(u))) mask |= 1 << u;
+        return mask;
+    }
     bool custom = (G.program && G.program->linked) || G.texCombiners;
     if (custom) {
         for (int i = 0; i < G.combiners.stages; i++) {
@@ -198,7 +283,10 @@ static void applyTexEnv() {
     TevProgram prog;
     uint8_t units = usedTextureUnits();
     bool custom = (G.program && G.program->linked) || G.texCombiners;
-    if (custom) {
+    const glsl::CtrFs* gfs = glslFs();
+    if (gfs) {
+        glslTev(gfs, &prog);
+    } else if (custom) {
         prog.count = G.combiners.stages;
         for (int i = 0; i < 6; i++) {
             if (i < G.combiners.stages) prog.stages[i] = G.combiners.st[i];
@@ -246,7 +334,7 @@ static void applyTexEnv() {
         g_lastBufRgb = prog.bufferWriteRgb;
         g_lastBufA = prog.bufferWriteAlpha;
     }
-    uint32_t bufColor = custom ? G.combiners.bufColor : 0xFFFFFFFFu;
+    uint32_t bufColor = gfs ? gfs->bufColor : custom ? G.combiners.bufColor : 0xFFFFFFFFu;
     if (bufColor != g_lastBufColor) {
         C3D_TexEnvBufColor(bufColor);
         g_lastBufColor = bufColor;
@@ -257,7 +345,7 @@ static void applyTexEnv() {
 static void applyTextures() {
     for (int u = 0; u < 3; u++) {
         if (g_usedUnits & (1 << u)) {
-            TextureObj* t = G.bound2D[u];
+            TextureObj* t = unitTexture(u);
             textureApplyParams(t);
             C3D_TexBind(u, &t->tex);
         } else {
@@ -269,13 +357,14 @@ static void applyTextures() {
 void validate() {
     ensureFrame();
     if (G.dirty & D_PROGRAM) bindProgram();
-    uint32_t d = G.dirty;
     bool user = G.program && G.program->linked;
+    if (user && G.program->glsl) glslClipFix(G.program);
+    uint32_t d = G.dirty;
     if (d & D_VIEWPORT) applyViewport();
     if (d & D_DEPTHTEST) applyDepthTest();
     if (d & D_DEPTHMAP) applyDepthMap();
     if (d & D_BLEND) applyBlend();
-    if (d & D_ALPHATEST) C3D_AlphaTest(G.alphaTest, (GPU_TESTFUNC)mapCompareFunc(G.alphaFunc), clampUnorm8(G.alphaRef));
+    if (d & (D_ALPHATEST | D_PROGRAM)) applyAlphaTest();
     if (d & D_STENCIL) applyStencil();
     if (d & D_CULL) applyCull();
     if (!user && (d & D_MATRICES)) uploadFFMatrices();
