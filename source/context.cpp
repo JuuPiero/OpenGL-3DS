@@ -1,4 +1,5 @@
 // Context creation, frame management, GPU work tracking, errors, glEnable / glGet*.
+#include <new>
 #include "gl_internal.h"
 #include <cstdarg>
 #include <cstdio>
@@ -285,8 +286,19 @@ extern "C" {
 
 int gl3dsInit(void) { return gl3dsInitEx(nullptr); }
 
+static bool s_everInitialized = false;
+
 int gl3dsInitEx(const gl3dsConfig* cfg) {
     if (G.initialized) return 0;
+    // a second context in the same process (gl3dsExit then gl3dsInitEx: an app switching between
+    // libraries, e.g. TwoDS and ThreeDS): start from a fresh Context, or the caches of the previous one
+    // (light LUT versions, TEV / attribute / uniform caches) skip uploads the new GPU state needs.
+    // Objects of the previous context are dropped (gl3dsExit never freed them: delete them first).
+    if (s_everInitialized) {
+        G.~Context();
+        new (&G) Context();
+    }
+    s_everInitialized = true;
     gl3dsConfig c = {0, kDefaultCmdBuf, kDefaultRing};
     if (cfg) {
         c.flags = cfg->flags;
