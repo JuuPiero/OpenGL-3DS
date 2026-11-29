@@ -102,3 +102,31 @@ void fogTable(float data[256], GLenum mode, float density, float start, float en
 }
 
 }  // namespace gl3ds
+
+namespace gl3ds {
+
+struct SampledCtx {
+    const float* values;
+    bool negative;
+};
+
+static float sampledFn(float x, const void* ctx) {
+    const SampledCtx* c = (const SampledCtx*)ctx;
+    // signed tables cover x in [-1, 1], unsigned ones [0, 1]
+    float t = c->negative ? (x + 1.0f) * 0.5f : x;
+    float f = t * 255.0f;
+    if (f <= 0.0f) f = 0.0f;
+    if (f >= 255.0f) f = 255.0f;
+    int i = (int)f;
+    if (i > 254) i = 254;
+    float a = f - (float)i;
+    float v = c->values[i] + (c->values[i + 1] - c->values[i]) * a;
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+void sampledTable(float data[512], const float values[256], bool negative) {
+    SampledCtx c{values, negative};
+    lightLutTable(data, sampledFn, &c, negative);
+}
+
+}  // namespace gl3ds

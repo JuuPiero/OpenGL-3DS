@@ -208,11 +208,15 @@ static void initDefaults() {
 static bool initLighting() {
     PicaLights& pl = G.pl;
     C3D_LightEnvInit(&pl.env);
+    pl.specCustomKey = 0;
+    pl.clampHighlights = -1;
     for (int i = 0; i < 8; i++) {
         if (C3D_LightInit(&pl.lights[i], &pl.env) < 0) return false;
         C3D_LightEnable(&pl.lights[i], false);
         pl.spotKey[i][0] = pl.spotKey[i][1] = -1.0f;
         pl.daKey[i][0] = pl.daKey[i][1] = pl.daKey[i][2] = -1.0f;
+        pl.spotCustomKey[i] = 0;
+        pl.daCustomKey[i] = 0;
     }
     return true;
 }

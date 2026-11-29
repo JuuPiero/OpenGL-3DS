@@ -344,6 +344,16 @@ void glTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, G
     if (level == 0 && t->generateMipmap) generateMipmaps(t);
 }
 
+static GLenum nativeBaseFormat(pica::TexFmt f) {
+    switch (f) {
+        case pica::TF_RGB8: case pica::TF_RGB565: case pica::TF_ETC1: return GL_RGB;
+        case pica::TF_LA8: case pica::TF_LA4: return GL_LUMINANCE_ALPHA;
+        case pica::TF_L8: case pica::TF_L4: return GL_LUMINANCE;
+        case pica::TF_A8: case pica::TF_A4: return GL_ALPHA;
+        default: return GL_RGBA;
+    }
+}
+
 void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height,
                             GLint border, GLsizei imageSize, const GLvoid* data) {
     TextureObj* t = currentTexture(target);
@@ -353,6 +363,17 @@ void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat, G
     switch (internalformat) {
         case GL_ETC1_RGB8_OES: case GL_ETC1_RGB8_NATIVE_3DS: fmt = pica::TF_ETC1; bytesPerTexel2 = 1; break;
         case GL_ETC1_ALPHA4_NATIVE_3DS: fmt = pica::TF_ETC1A4; bytesPerTexel2 = 2; break;
+        case GL_RGBA8_NATIVE_3DS: fmt = pica::TF_RGBA8; bytesPerTexel2 = 8; break;
+        case GL_RGB8_NATIVE_3DS: fmt = pica::TF_RGB8; bytesPerTexel2 = 6; break;
+        case GL_RGB5_A1_NATIVE_3DS: fmt = pica::TF_RGBA5551; bytesPerTexel2 = 4; break;
+        case GL_RGB565_NATIVE_3DS: fmt = pica::TF_RGB565; bytesPerTexel2 = 4; break;
+        case GL_RGBA4_NATIVE_3DS: fmt = pica::TF_RGBA4; bytesPerTexel2 = 4; break;
+        case GL_LUMINANCE8_ALPHA8_NATIVE_3DS: fmt = pica::TF_LA8; bytesPerTexel2 = 4; break;
+        case GL_LUMINANCE8_NATIVE_3DS: fmt = pica::TF_L8; bytesPerTexel2 = 2; break;
+        case GL_ALPHA8_NATIVE_3DS: fmt = pica::TF_A8; bytesPerTexel2 = 2; break;
+        case GL_LUMINANCE4_ALPHA4_NATIVE_3DS: fmt = pica::TF_LA4; bytesPerTexel2 = 2; break;
+        case GL_LUMINANCE4_NATIVE_3DS: fmt = pica::TF_L4; bytesPerTexel2 = 1; break;
+        case GL_ALPHA4_NATIVE_3DS: fmt = pica::TF_A4; bytesPerTexel2 = 1; break;
         default: GL3DS_ERR(GL_INVALID_ENUM); return;
     }
     if (border != 0 || !validLevelSize(level, width, height) || !isPow2(width) || !isPow2(height) || width < 8 ||
@@ -375,7 +396,7 @@ void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat, G
         t->glWidth = width;
         t->glHeight = height;
         t->repX = t->repY = 1;
-        t->baseFormat = fmt == pica::TF_ETC1 ? GL_RGB : GL_RGBA;
+        t->baseFormat = nativeBaseFormat(fmt);
         t->internalFormat = (GLint)internalformat;
     } else {
         if (!(t->definedLevels & 1) || t->fmt != fmt) { GL3DS_ERR(GL_INVALID_OPERATION); return; }

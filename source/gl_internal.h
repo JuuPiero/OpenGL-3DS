@@ -165,6 +165,12 @@ struct LightState {
     float spotDir[3] = {0, 0, -1};      // eye space
     float spotExponent = 0.0f, spotCutoff = 180.0f;
     float att[3] = {1, 0, 0};
+    // GL_3DS_lighting_luts: custom tables (256 samples) replacing the GL parameters
+    bool customSpot = false, customDA = false;
+    uint32_t spotVersion = 0, daVersion = 0;
+    float daStart = 0, daEnd = 1;
+    float spotTable[256];
+    float daTable[256];
 };
 
 struct MaterialState {
@@ -173,6 +179,10 @@ struct MaterialState {
     float specular[4] = {0, 0, 0, 1};
     float emission[4] = {0, 0, 0, 1};
     float shininess = 0.0f;
+    bool customLut = false;     // glMaterialLut3DS
+    GLenum lutInput = 0;
+    uint32_t lutVersion = 0;
+    float lutTable[256];
 };
 
 // Persistent citro3d lighting objects (never move).
@@ -185,6 +195,10 @@ struct PicaLights {
     float specShininess = -1.0f;
     float spotKey[8][2];
     float daKey[8][3];
+    uint32_t spotCustomKey[8];  // version + 1 of the custom table uploaded (0 = GL parameters)
+    uint32_t daCustomKey[8];
+    uint32_t specCustomKey = 0;
+    int clampHighlights = -1;
 };
 
 struct CombinerState {

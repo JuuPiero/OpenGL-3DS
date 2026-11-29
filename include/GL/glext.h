@@ -157,6 +157,20 @@ GLAPI void GLAPIENTRY glGenerateMipmap(GLenum target);
  * 4-bit alpha block before each color block. Uploaded as is. */
 #define GL_ETC1_RGB8_NATIVE_3DS           0x9A31
 #define GL_ETC1_ALPHA4_NATIVE_3DS         0x9A32
+/* Uncompressed PICA formats in the native tiled layout (tex3ds / t3x data, rows stored the way
+ * the PICA samples them), uploaded as is with glCompressedTexImage2D. imageSize = width * height
+ * * bytes per texel (half a byte for L4 / A4). */
+#define GL_RGBA8_NATIVE_3DS               0x9A33
+#define GL_RGB8_NATIVE_3DS                0x9A34
+#define GL_RGB5_A1_NATIVE_3DS             0x9A35
+#define GL_RGB565_NATIVE_3DS              0x9A36
+#define GL_RGBA4_NATIVE_3DS               0x9A37
+#define GL_LUMINANCE8_ALPHA8_NATIVE_3DS   0x9A38
+#define GL_LUMINANCE8_NATIVE_3DS          0x9A39
+#define GL_ALPHA8_NATIVE_3DS              0x9A3A
+#define GL_LUMINANCE4_ALPHA4_NATIVE_3DS   0x9A3B
+#define GL_LUMINANCE4_NATIVE_3DS          0x9A3C
+#define GL_ALPHA4_NATIVE_3DS              0x9A3D
 
 /* GL_OES_element_index_uint: GL_UNSIGNED_INT indices are accepted (converted to 16 bits;
  * every index must be < 65536). */
@@ -202,6 +216,30 @@ GLAPI void GLAPIENTRY glCombinerColor3DS(GLuint stage, GLfloat r, GLfloat g, GLf
  * GL_PREVIOUS_BUFFER_3DS); its initial value is the buffer color. */
 GLAPI void GLAPIENTRY glCombinerBufferWrite3DS(GLuint stage, GLenum channel, GLboolean write);
 GLAPI void GLAPIENTRY glCombinerBufferColor3DS(GLfloat r, GLfloat g, GLfloat b, GLfloat a);
+
+/* ------------------------------------------------------------------------------------------ */
+/* GL_3DS_lighting_luts: custom lookup tables for PICA fragment lighting (spot cone, distance   */
+/* attenuation per light; the material specular table). Tables are 256 samples spread evenly   */
+/* over the input range (linear interpolation in between), values clamped to [0, 1].            */
+/* ------------------------------------------------------------------------------------------ */
+#define GL_SPOT_LUT_3DS                   0x9A50  /* input: cos(angle) between the spot direction and
+                                                     the light-to-fragment vector, -1 .. 1 */
+#define GL_DISTANCE_ATTENUATION_LUT_3DS   0x9A51  /* input: eye-space distance, rangeStart .. rangeEnd */
+/* inputs of the material table (glMaterialLut3DS), all over -1 .. 1 */
+#define GL_LUT_INPUT_NH_3DS               0x9A52  /* N.H (GL specular) */
+#define GL_LUT_INPUT_VH_3DS               0x9A53
+#define GL_LUT_INPUT_NV_3DS               0x9A54
+#define GL_LUT_INPUT_LN_3DS               0x9A55  /* L.N (toon ramps) */
+
+/* Replaces the table GL derives from GL_SPOT_* / GL_*_ATTENUATION for `light` (GL_LIGHTi).
+ * values = NULL goes back to the GL parameters. A spot table enables the spot test of a
+ * positional light; a distance table enables distance attenuation. */
+GLAPI void GLAPIENTRY glLightLut3DS(GLenum light, GLenum lut, const GLfloat* values, GLfloat rangeStart, GLfloat rangeEnd);
+/* Replaces the material specular table (N.H)^shininess: specular = table(input) * material
+ * specular * light specular (summed over the lights, before texturing like GL's specular).
+ * With a custom table the specular term is not clamped to the lit side (N.L > 0), which allows
+ * toon ramps over L.N. values = NULL goes back to GL_SHININESS. */
+GLAPI void GLAPIENTRY glMaterialLut3DS(GLenum input, const GLfloat* values);
 
 #ifdef __cplusplus
 }

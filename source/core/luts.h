@@ -18,6 +18,10 @@ void spotTable(float data[512], float exponent, float cutoffDeg);
 // 1/256 (at most 1024 units).
 void distanceAttenuationTable(float data[512], float kc, float kl, float kq, float* scale, float* bias);
 
+// User table (GL_3DS_lighting_luts): 256 samples over [-1, 1] (negative = signed input) or
+// [0, 1], linearly interpolated, clamped to [0, 1].
+void sampledTable(float data[512], const float values[256], bool negative);
+
 // How window depth relates to eye distance for the current projection / depth mode.
 struct DepthMapping {
     bool wBuffer;     // linear depth (perspective projection, W-buffer)

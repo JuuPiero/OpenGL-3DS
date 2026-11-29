@@ -50,13 +50,35 @@ void uploadLighting() {
     C3D_LightEnvMaterial(&pl.env, &m);
     C3D_LightEnvAmbient(&pl.env, c01(G.lightModelAmbient[0]), c01(G.lightModelAmbient[1]), c01(G.lightModelAmbient[2]));
 
-    float shin = ms.shininess;
-    if (shin != pl.specShininess) {
-        float data[512];
-        specularTable(data, shin);
-        LightLut_FromArray(&pl.specLut, data);
-        C3D_LightEnvLut(&pl.env, GPU_LUT_D0, GPU_LUTINPUT_NH, true, &pl.specLut);
-        pl.specShininess = shin;
+    if (ms.customLut) {
+        if (pl.specCustomKey != ms.lutVersion + 1) {
+            float data[512];
+            sampledTable(data, ms.lutTable, true);
+            LightLut_FromArray(&pl.specLut, data);
+            GPU_LIGHTLUTINPUT in = GPU_LUTINPUT_NH;
+            if (ms.lutInput == GL_LUT_INPUT_VH_3DS) in = GPU_LUTINPUT_VH;
+            else if (ms.lutInput == GL_LUT_INPUT_NV_3DS) in = GPU_LUTINPUT_NV;
+            else if (ms.lutInput == GL_LUT_INPUT_LN_3DS) in = GPU_LUTINPUT_LN;
+            C3D_LightEnvLut(&pl.env, GPU_LUT_D0, in, true, &pl.specLut);
+            pl.specCustomKey = ms.lutVersion + 1;
+            pl.specShininess = -1.0f;
+        }
+    } else {
+        float shin = ms.shininess;
+        if (shin != pl.specShininess) {
+            float data[512];
+            specularTable(data, shin);
+            LightLut_FromArray(&pl.specLut, data);
+            C3D_LightEnvLut(&pl.env, GPU_LUT_D0, GPU_LUTINPUT_NH, true, &pl.specLut);
+            pl.specShininess = shin;
+            pl.specCustomKey = 0;
+        }
+    }
+    // GL: no specular on the unlit side (N.L <= 0); custom tables (toon ramps) are not clamped
+    int clamp = ms.customLut ? 0 : 1;
+    if (clamp != pl.clampHighlights) {
+        C3D_LightEnvClampHighlights(&pl.env, clamp != 0);
+        pl.clampHighlights = clamp;
     }
 
     int enabled = 0;
@@ -71,10 +93,10 @@ void uploadLighting() {
         enabled++;
         C3D_LightEnable(L, true);
         const bool positional = s.position[3] != 0.0f;
-        const bool attenuated = positional && (s.att[1] != 0.0f || s.att[2] != 0.0f);
+        const bool attenuated = positional && !s.customDA && (s.att[1] != 0.0f || s.att[2] != 0.0f);
         // a constant attenuation alone scales the colors
         float k = 1.0f;
-        if (positional && !attenuated && s.att[0] > 0.0f) k = 1.0f / s.att[0];
+        if (positional && !attenuated && !s.customDA && s.att[0] > 0.0f) k = 1.0f / s.att[0];
         C3D_LightAmbient(L, c01(s.ambient[0] * k), c01(s.ambient[1] * k), c01(s.ambient[2] * k));
         C3D_LightDiffuse(L, c01(s.diffuse[0] * k), c01(s.diffuse[1] * k), c01(s.diffuse[2] * k));
         C3D_LightSpecular0(L, c01(s.specular[0] * k), c01(s.specular[1] * k), c01(s.specular[2] * k));
@@ -84,7 +106,18 @@ void uploadLighting() {
         else pos = FVec4_New(s.position[0], s.position[1], s.position[2], 0.0f);
         C3D_LightPosition(L, &pos);
         C3D_LightTwoSideDiffuse(L, G.lightModelTwoSide);
-        if (positional && s.spotCutoff != 180.0f) {
+        if (positional && s.customSpot) {
+            if (pl.spotCustomKey[i] != s.spotVersion + 1) {
+                float data[512];
+                sampledTable(data, s.spotTable, true);
+                LightLut_FromArray(&pl.spotLut[i], data);
+                pl.spotCustomKey[i] = s.spotVersion + 1;
+                pl.spotKey[i][0] = pl.spotKey[i][1] = -1.0f;
+            }
+            C3D_LightSpotLut(L, &pl.spotLut[i]);
+            C3D_LightSpotDir(L, s.spotDir[0], s.spotDir[1], s.spotDir[2]);
+        } else if (positional && s.spotCutoff != 180.0f) {
+            pl.spotCustomKey[i] = 0;
             if (pl.spotKey[i][0] != s.spotExponent || pl.spotKey[i][1] != s.spotCutoff) {
                 float data[512];
                 spotTable(data, s.spotExponent, s.spotCutoff);
@@ -98,7 +131,20 @@ void uploadLighting() {
             C3D_LightSpotLut(L, nullptr);
             C3D_LightSpotEnable(L, false);
         }
-        if (attenuated) {
+        if (positional && s.customDA) {
+            if (pl.daCustomKey[i] != s.daVersion + 1) {
+                float data[512];
+                sampledTable(data, s.daTable, false);
+                LightLut_FromArray(&pl.daLut[i].lut, data);
+                float range = s.daEnd - s.daStart;
+                pl.daLut[i].scale = range > 0.0f ? 1.0f / range : 1.0f;
+                pl.daLut[i].bias = range > 0.0f ? -s.daStart / range : 0.0f;
+                pl.daCustomKey[i] = s.daVersion + 1;
+                pl.daKey[i][0] = pl.daKey[i][1] = pl.daKey[i][2] = -1.0f;
+            }
+            C3D_LightDistAttn(L, &pl.daLut[i]);
+        } else if (attenuated) {
+            pl.daCustomKey[i] = 0;
             if (pl.daKey[i][0] != s.att[0] || pl.daKey[i][1] != s.att[1] || pl.daKey[i][2] != s.att[2]) {
                 float data[512];
                 float scale, bias;
@@ -270,6 +316,70 @@ void glColorMaterial(GLenum face, GLenum mode) {
     }
     G.colorMaterialMode = mode;
     markDirty(D_LIGHTING | D_TEXENV);
+}
+
+}  // extern "C"
+
+// ---------------------------------------------------------------------- GL_3DS_lighting_luts
+
+extern "C" {
+
+void glLightLut3DS(GLenum light, GLenum lut, const GLfloat* values, GLfloat rangeStart, GLfloat rangeEnd) {
+    int i = lightIndex(light);
+    if (i < 0 || (lut != GL_SPOT_LUT_3DS && lut != GL_DISTANCE_ATTENUATION_LUT_3DS)) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    LightState& s = G.lights[i];
+    if (lut == GL_SPOT_LUT_3DS) {
+        if (!values) {
+            if (!s.customSpot) return;
+            flushPending();
+            s.customSpot = false;
+        } else {
+            // unchanged tables cost a compare, not a LUT rebuild
+            if (s.customSpot && memcmp(s.spotTable, values, sizeof(s.spotTable)) == 0) return;
+            flushPending();
+            memcpy(s.spotTable, values, sizeof(s.spotTable));
+            s.customSpot = true;
+            s.spotVersion++;
+        }
+    } else {
+        if (!values) {
+            if (!s.customDA) return;
+            flushPending();
+            s.customDA = false;
+        } else {
+            if (rangeEnd <= rangeStart) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+            if (s.customDA && s.daStart == rangeStart && s.daEnd == rangeEnd && memcmp(s.daTable, values, sizeof(s.daTable)) == 0) return;
+            flushPending();
+            memcpy(s.daTable, values, sizeof(s.daTable));
+            s.daStart = rangeStart;
+            s.daEnd = rangeEnd;
+            s.customDA = true;
+            s.daVersion++;
+        }
+    }
+    markDirty(D_LIGHTING);
+}
+
+void glMaterialLut3DS(GLenum input, const GLfloat* values) {
+    MaterialState& m = G.material;
+    if (!values) {
+        if (!m.customLut) return;
+        flushPending();
+        m.customLut = false;
+        markDirty(D_LIGHTING);
+        return;
+    }
+    if (input != GL_LUT_INPUT_NH_3DS && input != GL_LUT_INPUT_VH_3DS && input != GL_LUT_INPUT_NV_3DS && input != GL_LUT_INPUT_LN_3DS) {
+        GL3DS_ERR(GL_INVALID_ENUM);
+        return;
+    }
+    if (m.customLut && m.lutInput == input && memcmp(m.lutTable, values, sizeof(m.lutTable)) == 0) return;
+    flushPending();
+    memcpy(m.lutTable, values, sizeof(m.lutTable));
+    m.lutInput = input;
+    m.customLut = true;
+    m.lutVersion++;
+    markDirty(D_LIGHTING);
 }
 
 }  // extern "C"

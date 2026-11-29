@@ -184,7 +184,8 @@ lần flush giữa frame, dung lượng ring / command buffer, thời gian CPU/G
 |---|---|
 | `GL_3DS_shader_binary` | `GL_SHADER_BINARY_PICA_3DS`: shader picasso cho `glShaderBinary`; `gl3dsShaderEntry` chọn entry (DVLE) trong file có nhiều shader; `GL_GEOMETRY_SHADER`. |
 | `GL_3DS_texture_combiners` | `glCombinerStages3DS`, `glCombinerSrc3DS`, `glCombinerOp3DS`, `glCombinerFunc3DS`, `glCombinerScale3DS`, `glCombinerColor3DS`, `glCombinerBufferWrite3DS`, `glCombinerBufferColor3DS`: điều khiển trực tiếp 6 tầng TEV (dùng khi có program, hoặc với `glEnable(GL_TEXTURE_COMBINERS_3DS)` cho pipeline cố định). Nguồn thêm: `GL_FRAGMENT_PRIMARY_COLOR_3DS`, `GL_FRAGMENT_SECONDARY_COLOR_3DS` (kết quả fragment lighting), `GL_PREVIOUS_BUFFER_3DS`; hàm thêm `GL_MULTIPLY_ADD_3DS`, `GL_ADD_MULTIPLY_3DS`; operand theo kênh `GL_SRC_R/G/B_3DS`. |
-| `GL_3DS_compressed_texture_native` | `GL_ETC1_RGB8_NATIVE_3DS`, `GL_ETC1_ALPHA4_NATIVE_3DS`: dữ liệu đã ở bố cục PICA, tải nguyên vẹn. |
+| `GL_3DS_compressed_texture_native` | `GL_ETC1_RGB8_NATIVE_3DS`, `GL_ETC1_ALPHA4_NATIVE_3DS` và các định dạng không nén `GL_RGBA8_NATIVE_3DS`, `GL_RGB8_NATIVE_3DS`, `GL_RGB5_A1_NATIVE_3DS`, `GL_RGB565_NATIVE_3DS`, `GL_RGBA4_NATIVE_3DS`, `GL_LUMINANCE8_ALPHA8_NATIVE_3DS`, `GL_LUMINANCE8_NATIVE_3DS`, `GL_ALPHA8_NATIVE_3DS`, `GL_LUMINANCE4_ALPHA4_NATIVE_3DS`, `GL_LUMINANCE4_NATIVE_3DS`, `GL_ALPHA4_NATIVE_3DS` (qua `glCompressedTexImage2D`): dữ liệu đã ở bố cục tile của PICA (ví dụ file t3x của tex3ds), tải nguyên vẹn. |
+| `GL_3DS_lighting_luts` | `glLightLut3DS(light, lut, values[256], start, end)` (`lut` = `GL_SPOT_LUT_3DS` hoặc `GL_DISTANCE_ATTENUATION_LUT_3DS`): bảng tra tùy ý cho nón spot (theo cos góc, -1..1) và suy giảm theo khoảng cách (start..end) của từng đèn, thay cho tham số GL. `glMaterialLut3DS(input, values[256])` (`input` = `GL_LUT_INPUT_NH_3DS`, `_VH_`, `_NV_` hoặc `_LN_3DS`): thay bảng specular (N.H)^shininess của vật liệu; với bảng tùy ý specular không bị kẹp ở mặt khuất sáng (dùng cho toon shading theo L.N). `NULL` = quay về tham số GL. Bảng giống hệt lần trước thì không tốn gì (chỉ so sánh). |
 | `GL_OES_compressed_ETC1_RGB8_texture` | ETC1 chuẩn, được sắp xếp lại khi tải. |
 | `GL_OES_element_index_uint` | chỉ số u32 (được chuyển thành u16; khoảng chỉ số phải < 65536). |
 | `GL_OES_mapbuffer` | `glMapBuffer` / `glUnmapBuffer`. |
@@ -216,6 +217,7 @@ lần flush giữa frame, dung lượng ring / command buffer, thời gian CPU/G
   không khớp — dùng `gl3dsDepthMode(GL3DS_DEPTH_Z)` nếu cần.
 - **Polygon offset**: PICA không có thành phần theo độ dốc; `units` chính xác (đơn vị của buffer 24
   bit), `factor` được xấp xỉ bằng 4 đơn vị cho mỗi đơn vị factor.
+- **Specular** bằng 0 ở phía khuất sáng (N.L <= 0) như GL (PICA "clamp highlights"), trừ khi dùng bảng `glMaterialLut3DS`.
 - **Chiếu sáng**: màu đèn / vật liệu bị kẹp vào [0, 1] (thanh ghi 8 bit); chỉ có một vật liệu (thiết
   lập cho `GL_BACK` riêng bị bỏ qua); luôn là "local viewer"; không có `GL_SEPARATE_SPECULAR_COLOR`
   (specular cộng trước khi texture, như mô hình màu đơn của GL ES 1.1); với `GL_COLOR_MATERIAL`

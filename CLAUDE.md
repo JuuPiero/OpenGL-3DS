@@ -91,6 +91,14 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
   cannot write VRAM (uploads go through a linear staging copy + `GX_TextureCopy` after a split).
 - citro3d's `LightLut_FromFunc` with `negative = true` reads `data[-1]` at i = 0 and overwrites an
   entry: `lightLutTable` builds signed tables itself (values for i/128, entries 128..255 negative).
+- Specular is clamped to the lit side with `C3D_LightEnvClampHighlights` (GL rule; it was missing
+  before: highlights showed on the unlit side). Custom material tables (glMaterialLut3DS, toon ramps over
+  L.N) turn the clamp off. GL_3DS_lighting_luts tables are copied into LightState / MaterialState with a
+  version; uploadLighting rebuilds a PICA LUT only when the version changes (identical tables are
+  rejected by memcmp in the entry point, so per-draw calls are cheap). Custom DA tables use
+  scale = 1 / (end - start), bias = -start / (end - start); sampledTable() resamples the 256 user values.
+- Native uncompressed uploads (GL_RGBA8_NATIVE_3DS...) go through glCompressedTexImage2D: data in the
+  PICA tiled layout is copied as is (no row flip: t3x data is already stored for the PICA).
 - The PICA needs at least one enabled light when lighting is on: a black light 0 is used then.
 - TEV combiner buffer: per Citra's implementation, a write by stage n is seen by stage n+2 onward.
   The fixed-function path only reads it ≥ 2 stages after the write (lit color for the 2nd+ texture

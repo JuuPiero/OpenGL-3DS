@@ -183,6 +183,23 @@ TEST(light_luts) {
     CHECK_NEAR(d[128], 1.0 / (1.0 + (range / 2) * (range / 2)), 1e-4);
 }
 
+TEST(sampled_light_luts) {
+    // user tables (GL_3DS_lighting_luts): 256 samples over [-1, 1] or [0, 1]
+    float values[256], d[512];
+    for (int i = 0; i < 256; i++) values[i] = i / 255.0f;  // ramp
+    sampledTable(d, values, true);
+    CHECK_NEAR(d[0], 0.5, 0.01);           // x = 0 is the middle of a signed table
+    CHECK_NEAR(d[64], 0.75, 0.01);         // x = 0.5
+    CHECK_NEAR(d[128], 0.0, 0.01);         // x = -1
+    CHECK_NEAR(d[192], 0.25, 0.01);        // x = -0.5
+    sampledTable(d, values, false);
+    CHECK_NEAR(d[0], 0.0, 1e-6);
+    CHECK_NEAR(d[128], 0.5, 0.01);
+    for (int i = 0; i < 256; i++) values[i] = 2.0f;  // clamped
+    sampledTable(d, values, false);
+    CHECK_NEAR(d[10], 1.0, 1e-6);
+}
+
 TEST(fog_table_follows_gl_equations) {
     DepthMapping m;
     m.wBuffer = true;
