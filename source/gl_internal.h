@@ -157,6 +157,8 @@ struct RenderbufferObj {
     int width = 0, height = 0;
     void* buf = nullptr;        // VRAM
     GPU_DEPTHBUF depthFmt = GPU_RB_DEPTH24_STENCIL8;
+    bool color = false;          // color renderbuffer (GL_RGBA4 / RGB5_A1 / RGB565 / RGBA8 / RGB8)
+    GPU_COLORBUF colorFmt = GPU_RB_RGBA8;
     uint32_t useStamp = 0;
 };
 
@@ -165,6 +167,7 @@ struct FramebufferObj {
     TextureObj* color = nullptr;
     int colorLevel = 0;
     RenderbufferObj* depth = nullptr;
+    RenderbufferObj* colorRb = nullptr;   // color renderbuffer attachment (instead of a texture)
     TextureObj* depthTex = nullptr;   // depth texture (shadow map) attachment
     C3D_FrameBuf fb;
     bool fbValid = false;

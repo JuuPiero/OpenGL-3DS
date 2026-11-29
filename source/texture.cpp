@@ -223,8 +223,85 @@ static void generateMipmaps(TextureObj* t) {
 
 bool textureMakeVram(TextureObj* t) {
     if (t->vram) return true;
-    // render targets must live in VRAM: the storage moves there (its content is copied by the GPU)
-    return allocStorage(t, t->tex.width, t->tex.height, t->fmt, 0, true, false);
+    // render targets must live in VRAM: the storage moves there, level 0 copied by the GPU
+    bool keep = t->tex.data && (t->definedLevels & 1) && !t->isCube;
+    if (!keep) return allocStorage(t, t->tex.width, t->tex.height, t->fmt, 0, true, false);
+    C3D_Tex nt;
+    C3D_TexInitParams p;
+    p.width = t->tex.width;
+    p.height = t->tex.height;
+    p.maxLevel = 0;
+    p.format = (GPU_TEXCOLOR)t->fmt;
+    p.type = GPU_TEX_2D;
+    p.onVram = true;
+    if (!C3D_TexInitWithParams(&nt, nullptr, p)) return false;
+    void* old = t->tex.data;
+    u32 bytes = t->tex.size;
+    // switch first: binding the framebuffer below may come back here (ensureFrame)
+    t->tex = nt;
+    t->levels = 0;
+    t->vram = true;
+    t->useStamp = G.stamp;
+    t->definedLevels &= 1;
+    GSPGPU_FlushDataCache(old, bytes);
+    if (G.inFrame) {
+        checkCommandSpace(64);
+        C3D_FrameSplit(0);
+        GX_TextureCopy((u32*)old, 0, (u32*)nt.data, 0, bytes, 8);
+        G.queueEntries += 2;
+    } else {
+        C3D_SyncTextureCopy((u32*)old, 0, (u32*)nt.data, 0, bytes, 8);
+    }
+    deferFree(old, false);   // read by the copy: freed once the GPU is past it
+    if (textureBound(t)) markDirty(D_TEXTURES);
+    return true;
+}
+
+// glGenerateMipmap of a render-target texture (VRAM): level 0 read back, the chain built on the
+// CPU, the storage re-allocated with the chain and copied back by the GPU.
+void textureMipmapVram(TextureObj* t) {
+    if (t->isCube || t->fmt == pica::TF_ETC1 || t->fmt == pica::TF_ETC1A4) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    int W = t->tex.width, H = t->tex.height;
+    int levels = fullChain(W, H);
+    if (levels == 0) return;
+    u32 total = C3D_TexCalcTotalSize(t->tex.size, levels);
+    uint8_t* chain = (uint8_t*)linearAllocTracked(total);
+    uint8_t* a = (uint8_t*)malloc((size_t)W * H * 4);
+    uint8_t* b = (uint8_t*)malloc((size_t)W * H);
+    if (!chain || !a || !b) { if (chain) linearFree(chain); free(a); free(b); GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+    gpuBeginSync();
+    C3D_SyncTextureCopy((u32*)t->tex.data, 0, (u32*)chain, 0, t->tex.size, 8);
+    GSPGPU_InvalidateDataCache(chain, t->tex.size);
+    gpuEndSync();
+    decodeTiledToRGBA8(chain, W, H, t->fmt, a);
+    uint8_t* lvl = chain + t->tex.size;
+    int w = W, h = H;
+    for (int l = 1; l <= levels; l++) {
+        downsampleRGBA8(a, w, h, b);
+        w /= 2;
+        h /= 2;
+        PixelSource src = {b, w, h, GL_RGBA, GL_UNSIGNED_BYTE, w * 4};
+        uploadTiled(lvl, w, h, t->fmt, 0, 0, src);
+        lvl += (size_t)w * h * picaTexBpp(t->fmt) / 8;
+        memcpy(a, b, (size_t)w * h * 4);
+    }
+    free(a);
+    free(b);
+    if (!allocStorage(t, W, H, t->fmt, levels, true, false)) { linearFree(chain); GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+    GSPGPU_FlushDataCache(chain, total);
+    ensureFrame();
+    checkCommandSpace(64);
+    C3D_FrameSplit(0);
+    GX_TextureCopy((u32*)chain, 0, (u32*)t->tex.data, 0, total, 8);
+    G.queueEntries += 2;
+    deferFree(chain, false);
+    t->useStamp = G.stamp;
+    for (int l = 0; l <= levels; l++) t->definedLevels |= 1u << l;
+    // framebuffers over this texture point at the old storage
+    for (uint32_t f = 0; f < G.framebuffers.cap; f++) {
+        FramebufferObj* fb = G.framebuffers.items[f];
+        if (fb && fb->color == t) { fb->fbValid = false; if (G.drawFbo == fb) markDirty(D_FRAMEBUFFER); }
+    }
 }
 
 static TextureObj* texForName(GLuint name, bool create) {

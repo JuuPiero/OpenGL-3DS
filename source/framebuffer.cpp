@@ -6,6 +6,7 @@
 // full-screen quad that honours the scissor box and the write masks.
 #include "gl_internal.h"
 #include "core/viewport.h"
+#include "core/texconv.h"
 
 namespace gl3ds {
 
@@ -14,9 +15,22 @@ bool g_fbIncomplete = false;
 
 static bool renderableColor(pica::TexFmt f) { return f <= pica::TF_RGBA4; }
 
+// Depth-texture-only framebuffers (shadow maps): see fboShadowUpdate.
+static GLenum fboShadowStatus(FramebufferObj* f);
+static bool fboShadowUpdate(FramebufferObj* f);
+static GLenum fboShadowStatus(FramebufferObj* f) { (void)f; return GL_FRAMEBUFFER_UNSUPPORTED; }
+static bool fboShadowUpdate(FramebufferObj* f) { (void)f; return false; }
+
 static GLenum fboStatus(FramebufferObj* f) {
-    if (!f->color && !f->depth) return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
-    if (!f->color) return GL_FRAMEBUFFER_UNSUPPORTED;  // depth-only rendering is not supported
+    if (!f->color && !f->colorRb && !f->depth && !f->depthTex) return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
+    if (f->colorRb) {
+        RenderbufferObj* r = f->colorRb;
+        if (!r->buf) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+        if (f->depth && (f->depth->width != r->width || f->depth->height != r->height)) return GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS;
+        if (f->depth && !f->depth->buf) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+        return GL_FRAMEBUFFER_COMPLETE;
+    }
+    if (!f->color) return fboShadowStatus(f);
     TextureObj* t = f->color;
     if (!t->tex.data || !(t->definedLevels & (1u << f->colorLevel))) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
     if (!renderableColor(t->fmt) || f->colorLevel > t->levels) return GL_FRAMEBUFFER_UNSUPPORTED;
@@ -32,12 +46,20 @@ static GLenum fboStatus(FramebufferObj* f) {
 static bool fboUpdate(FramebufferObj* f) {
     f->fbValid = false;
     if (fboStatus(f) != GL_FRAMEBUFFER_COMPLETE) return false;
+    memset(&f->fb, 0, sizeof(f->fb));
+    if (f->colorRb) {
+        C3D_FrameBufAttrib(&f->fb, (u16)f->colorRb->width, (u16)f->colorRb->height, false);
+        C3D_FrameBufColor(&f->fb, f->colorRb->buf, f->colorRb->colorFmt);
+        if (f->depth) C3D_FrameBufDepth(&f->fb, f->depth->buf, f->depth->depthFmt);
+        f->fbValid = true;
+        return true;
+    }
+    if (!f->color) return fboShadowUpdate(f);
     TextureObj* t = f->color;
     if (!t->vram) {
         if (!textureMakeVram(t)) return false;
         t->definedLevels |= 1;
     }
-    memset(&f->fb, 0, sizeof(f->fb));
     C3D_FrameBufTex(&f->fb, &t->tex, GPU_TEXFACE_2D, f->colorLevel);
     if (f->depth) C3D_FrameBufDepth(&f->fb, f->depth->buf, f->depth->depthFmt);
     else C3D_FrameBufDepth(&f->fb, nullptr, GPU_RB_DEPTH24);
@@ -286,13 +308,24 @@ void glFramebufferRenderbuffer(GLenum target, GLenum attachment, GLenum rbtarget
     if (target != GL_FRAMEBUFFER || (renderbuffer && rbtarget != GL_RENDERBUFFER)) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     FramebufferObj* f = G.drawFbo;
     if (!f) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
-    if (attachment != GL_DEPTH_ATTACHMENT && attachment != GL_STENCIL_ATTACHMENT && attachment != GL_DEPTH_STENCIL_ATTACHMENT) {
-        GL3DS_ERR(attachment == GL_COLOR_ATTACHMENT0 ? GL_INVALID_OPERATION : GL_INVALID_ENUM);
+    if (attachment != GL_DEPTH_ATTACHMENT && attachment != GL_STENCIL_ATTACHMENT && attachment != GL_DEPTH_STENCIL_ATTACHMENT &&
+        attachment != GL_COLOR_ATTACHMENT0) {
+        GL3DS_ERR(GL_INVALID_ENUM);
         return;
     }
     RenderbufferObj* rb = renderbuffer ? rbOf(renderbuffer) : nullptr;
     if (renderbuffer && !rb) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
     flushImmediate();
+    if (attachment == GL_COLOR_ATTACHMENT0) {
+        if (rb && !rb->color && rb->buf) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+        if (f->color) { f->color->fboRefs--; f->color = nullptr; }
+        f->colorRb = rb;
+        f->fbValid = false;
+        markDirty(D_FRAMEBUFFER);
+        return;
+    }
+    if (rb && rb->color) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    f->depthTex = nullptr;
     f->depth = rb;
     f->fbValid = false;
     markDirty(D_FRAMEBUFFER);
@@ -318,6 +351,11 @@ void glDeleteRenderbuffers(GLsizei n, const GLuint* names) {
         if (!r) continue;
         for (uint32_t k = 0; k < G.framebuffers.cap; k++) {
             FramebufferObj* f = G.framebuffers.items[k];
+            if (f && f->colorRb == r) {
+                f->colorRb = nullptr;
+                f->fbValid = false;
+                if (G.drawFbo == f) markDirty(D_FRAMEBUFFER);
+            }
             if (f && f->depth == r) {
                 f->depth = nullptr;
                 f->fbValid = false;
@@ -351,20 +389,31 @@ void glRenderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, 
     if (target != GL_RENDERBUFFER) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     RenderbufferObj* r = G.boundRenderbuffer;
     if (!r) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
-    GPU_DEPTHBUF fmt;
+    GPU_DEPTHBUF fmt = GPU_RB_DEPTH24;
+    GPU_COLORBUF cfmt = GPU_RB_RGBA8;
+    bool color = false;
     switch (internalformat) {
         case GL_DEPTH_COMPONENT16: fmt = GPU_RB_DEPTH16; break;
         case GL_DEPTH_COMPONENT24: case GL_DEPTH_COMPONENT: fmt = GPU_RB_DEPTH24; break;
         case GL_DEPTH24_STENCIL8: case GL_DEPTH_STENCIL: case GL_STENCIL_INDEX8: fmt = GPU_RB_DEPTH24_STENCIL8; break;
+        case GL_RGBA8: case GL_RGBA: color = true; cfmt = GPU_RB_RGBA8; break;
+        case GL_RGB8: case GL_RGB: color = true; cfmt = GPU_RB_RGB8; break;
+        case GL_RGB565: color = true; cfmt = GPU_RB_RGB565; break;
+        case GL_RGB5_A1: color = true; cfmt = GPU_RB_RGBA5551; break;
+        case GL_RGBA4: color = true; cfmt = GPU_RB_RGBA4; break;
         default: GL3DS_ERR(GL_INVALID_ENUM); return;
     }
     if (width < 1 || height < 1 || width > 1024 || height > 1024) { GL3DS_ERR(GL_INVALID_VALUE); return; }
     flushImmediate();
     if (r->buf) deferFree(r->buf, true);
-    r->buf = vramAlloc(C3D_CalcDepthBufSize((u32)width, (u32)height, fmt));
+    // the PICA renders in 8x8 tiles: sizes are rounded up to multiples of 8
+    u32 aw = ((u32)width + 7) & ~7u, ah = ((u32)height + 7) & ~7u;
+    r->buf = vramAlloc(color ? C3D_CalcColorBufSize(aw, ah, cfmt) : C3D_CalcDepthBufSize(aw, ah, fmt));
+    r->color = color;
+    r->colorFmt = cfmt;
     if (!r->buf) { GL3DS_ERR(GL_OUT_OF_MEMORY); r->width = r->height = 0; return; }
-    r->width = width;
-    r->height = height;
+    r->width = (int)aw;
+    r->height = (int)ah;
     r->format = internalformat;
     r->depthFmt = fmt;
     for (uint32_t k = 0; k < G.framebuffers.cap; k++) {
@@ -390,10 +439,164 @@ void glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint* params) {
 
 }  // extern "C"
 
+// ---------------------------------------------------------------------------------------------
+// Read-back: glReadPixels, glCopyTexImage2D, glCopyTexSubImage2D
+
 namespace gl3ds {
-// glGenerateMipmap of a render-target (VRAM) texture: not available yet.
-void textureMipmapVram(TextureObj* t) {
-    (void)t;
-    GL3DS_ERR(GL_INVALID_OPERATION);
+
+static int colorBufBytes(GPU_COLORBUF f) {
+    switch (f) {
+        case GPU_RB_RGBA8: return 4;
+        case GPU_RB_RGB8: return 3;
+        default: return 2;
+    }
 }
+
+static void decodeColor(GPU_COLORBUF f, const uint8_t* p, uint8_t c[4]) {
+    switch (f) {
+        case GPU_RB_RGBA8: c[0] = p[3]; c[1] = p[2]; c[2] = p[1]; c[3] = p[0]; return;
+        case GPU_RB_RGB8: c[0] = p[2]; c[1] = p[1]; c[2] = p[0]; c[3] = 255; return;
+        default: {
+            pica::TexFmt tf = f == GPU_RB_RGB565 ? pica::TF_RGB565 : f == GPU_RB_RGBA5551 ? pica::TF_RGBA5551 : pica::TF_RGBA4;
+            decodeTexel(tf, p, c);
+            return;
+        }
+    }
+}
+
+// Reads the GL window rectangle (x, y, w, h) of the current framebuffer as RGBA8 rows from the
+// bottom (GL order), or depth (0..1 floats) when depthOut is given. Waits for the GPU.
+bool readFramebuffer(int x, int y, int w, int h, uint8_t* rgba, float* depthOut) {
+    ensureFrame();
+    if (g_fbIncomplete || !G.curFb) return false;
+    C3D_FrameBuf* fb = G.curFb;
+    void* src = depthOut ? fb->depthBuf : fb->colorBuf;
+    if (!src) return false;
+    int bpp = depthOut ? (fb->depthFmt == GPU_RB_DEPTH16 ? 2 : fb->depthFmt == GPU_RB_DEPTH24 ? 3 : 4) : colorBufBytes(fb->colorFmt);
+    u32 bytes = (u32)fb->width * fb->height * (u32)bpp;
+    uint8_t* staging = (uint8_t*)linearAllocTracked(bytes);
+    if (!staging) return false;
+    gpuBeginSync();
+    GSPGPU_FlushDataCache(staging, bytes);
+    C3D_SyncTextureCopy((u32*)src, 0, (u32*)staging, 0, bytes, 8);
+    GSPGPU_InvalidateDataCache(staging, bytes);
+    gpuEndSync();
+    const int s = G.fbScale;
+    const int fw = fb->width, fh = fb->height;
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) {
+            int px = x + i, py = y + j;
+            uint8_t c[4] = {0, 0, 0, 0};
+            float d = 0;
+            if (px >= 0 && py >= 0 && px < G.winW && py < G.winH) {
+                // GL window pixel -> GPU framebuffer pixel (gx, gy), stored at row fh - 1 - gy
+                int gx, gy;
+                if (G.curRotated) { gx = py * s; gy = (G.winW - 1 - px) * s; }
+                else { gx = px; gy = py; }
+                int row = fh - 1 - gy;
+                if (gx >= 0 && gx < fw && row >= 0 && row < fh) {
+                    const uint8_t* p = staging + (size_t)tiledIndex((uint32_t)gx, (uint32_t)row, (uint32_t)fw) * bpp;
+                    if (depthOut) {
+                        uint32_t v = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | (bpp > 2 ? (uint32_t)p[2] << 16 : 0);
+                        float pd = bpp == 2 ? v / 65535.0f : v / 16777215.0f;
+                        d = 1.0f - pd;   // the PICA depth is reversed
+                    } else {
+                        decodeColor(fb->colorFmt, p, c);
+                    }
+                }
+            }
+            if (depthOut) depthOut[(size_t)j * w + i] = d;
+            else memcpy(rgba + ((size_t)j * w + i) * 4, c, 4);
+        }
+    }
+    deferFree(staging, false);
+    return true;
+}
+
 }  // namespace gl3ds
+
+extern "C" {
+
+void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLvoid* pixels) {
+    if (width < 0 || height < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (!width || !height || !pixels) return;
+    if (G.imm.inside) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    flushImmediate();
+    int align = G.packAlignment;
+    if (format == GL_DEPTH_COMPONENT) {
+        int bpe = type == GL_FLOAT ? 4 : type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : 0;
+        if (!bpe) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+        float* d = (float*)malloc((size_t)width * height * sizeof(float));
+        if (!d) { GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+        if (!readFramebuffer(x, y, width, height, nullptr, d)) { free(d); GL3DS_ERR(GL_INVALID_OPERATION); return; }
+        int rowBytes = (width * bpe + align - 1) / align * align;
+        for (int j = 0; j < height; j++)
+            for (int i = 0; i < width; i++) {
+                uint8_t* o = (uint8_t*)pixels + (size_t)j * rowBytes + (size_t)i * bpe;
+                float v = d[(size_t)j * width + i];
+                if (type == GL_FLOAT) memcpy(o, &v, 4);
+                else if (type == GL_UNSIGNED_INT) { uint32_t u = (uint32_t)(v * 4294967295.0); memcpy(o, &u, 4); }
+                else { uint16_t u = (uint16_t)(v * 65535.0f + 0.5f); memcpy(o, &u, 2); }
+            }
+        free(d);
+        return;
+    }
+    int bpe;
+    if (format == GL_RGBA && type == GL_UNSIGNED_BYTE) bpe = 4;
+    else if (format == GL_RGB && type == GL_UNSIGNED_BYTE) bpe = 3;
+    else if (format == GL_RGB && type == GL_UNSIGNED_SHORT_5_6_5) bpe = 2;
+    else if (format == GL_RGBA && (type == GL_UNSIGNED_SHORT_4_4_4_4 || type == GL_UNSIGNED_SHORT_5_5_5_1)) bpe = 2;
+    else if ((format == GL_LUMINANCE || format == GL_ALPHA) && type == GL_UNSIGNED_BYTE) bpe = 1;
+    else { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    uint8_t* rgba = (uint8_t*)malloc((size_t)width * height * 4);
+    if (!rgba) { GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+    if (!readFramebuffer(x, y, width, height, rgba, nullptr)) { free(rgba); GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    int rowBytes = (width * bpe + align - 1) / align * align;
+    for (int j = 0; j < height; j++)
+        for (int i = 0; i < width; i++) {
+            const uint8_t* c = rgba + ((size_t)j * width + i) * 4;
+            uint8_t* o = (uint8_t*)pixels + (size_t)j * rowBytes + (size_t)i * bpe;
+            if (bpe == 4) memcpy(o, c, 4);
+            else if (bpe == 3) memcpy(o, c, 3);
+            else if (bpe == 1) o[0] = format == GL_ALPHA ? c[3] : c[0];
+            else {
+                uint16_t v;
+                if (type == GL_UNSIGNED_SHORT_5_6_5) v = (uint16_t)(((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3));
+                else if (type == GL_UNSIGNED_SHORT_4_4_4_4) v = (uint16_t)(((c[0] >> 4) << 12) | ((c[1] >> 4) << 8) | ((c[2] >> 4) << 4) | (c[3] >> 4));
+                else v = (uint16_t)(((c[0] >> 3) << 11) | ((c[1] >> 3) << 6) | ((c[2] >> 3) << 1) | (c[3] >> 7));
+                memcpy(o, &v, 2);
+            }
+        }
+    free(rgba);
+}
+
+void glCopyTexImage2D(GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border) {
+    if (width < 0 || height < 0 || border) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (G.imm.inside) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    flushImmediate();
+    uint8_t* rgba = (uint8_t*)malloc((size_t)(width ? width : 1) * (height ? height : 1) * 4);
+    if (!rgba) { GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+    if (width && height && !readFramebuffer(x, y, width, height, rgba, nullptr)) { free(rgba); GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    int saved = G.unpackAlignment;
+    G.unpackAlignment = 4;
+    glTexImage2D(target, level, (GLint)internalformat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    G.unpackAlignment = saved;
+    free(rgba);
+}
+
+void glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
+    if (width < 0 || height < 0) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    if (!width || !height) return;
+    if (G.imm.inside) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    flushImmediate();
+    uint8_t* rgba = (uint8_t*)malloc((size_t)width * height * 4);
+    if (!rgba) { GL3DS_ERR(GL_OUT_OF_MEMORY); return; }
+    if (!readFramebuffer(x, y, width, height, rgba, nullptr)) { free(rgba); GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    int saved = G.unpackAlignment;
+    G.unpackAlignment = 4;
+    glTexSubImage2D(target, level, xoffset, yoffset, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    G.unpackAlignment = saved;
+    free(rgba);
+}
+
+}  // extern "C"
