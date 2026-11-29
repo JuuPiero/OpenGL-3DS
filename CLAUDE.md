@@ -272,3 +272,8 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
 - Measured per-draw CPU cost in Citra (instruction counts): ~57 µs for a draw where only uniforms change
   (validate ~12, attribute setup ~5, drawInternal bookkeeping ~13, `C3D_DrawElements` ~27 of which
   ~15 is citro3d's floor with nothing dirty), ~85 µs for ThreeDS's full lit-material path.
+
+## Found with PiaEngine's 3DS render work (2026-11)
+- `gl3dsInitEx` after `gl3dsExit` rebuilds `G` (placement new): an app switching libraries (TwoDS <-> ThreeDS) otherwise
+  kept caches (light LUT versions, TEV / attribute / uniform caches) that skipped uploads the new GPU state needed.
+  GL objects of the old context are dropped (gl3dsExit never freed them): delete them before exiting.

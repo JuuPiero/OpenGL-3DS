@@ -348,6 +348,13 @@ thời gian CPU thật của một frame = thời gian giữa hai lần swap −
 - PICA **không chuẩn hóa** thuộc tính byte/short: màu ubyte đến shader dạng 0..255.
 - Toạ độ texture theo quy ước GL (t = 0 là hàng ảnh đầu tiên khi tải).
 
+## Ghi chú: khởi tạo lại, pháp tuyến GLSL
+
+- `gl3dsExit` rồi `gl3dsInitEx` trong cùng ứng dụng (đổi giữa TwoDS và ThreeDS) bắt đầu từ một context mới hoàn toàn;
+  object GL của context cũ bị bỏ (hãy xóa chúng trước khi `gl3dsExit`).
+- `gl3ds_EyeNormal` trong GLSL được xuất đúng dạng quaternion pháp tuyến của PICA (trước đây bị xuất như vector nhìn:
+  mặt hướng lên bị tối trong shader GLSL có fragment lighting và material có env map). Test `glsl_eye_normal_quaternion`.
+
 ## Giới hạn còn lại
 
 Những thứ phần cứng không có và không mô phỏng được:

@@ -809,4 +809,51 @@ TEST(glsl_fs_errors) {
     }
 }
 
+// gl3ds_EyeNormal goes out as the PICA normal quaternion (rotation of +Z onto the normal, the
+// fixed-function shaders' convention): rotating (0, 0, 1) by it (Citra: v + 2 q.xyz x (q.xyz x v +
+// q.w v)) must give the normalized eye normal. It used to go out as -n (the name test matched
+// gl3ds_EyePosition's), which lit GLSL fragment-lighting shaders and the texgen variant wrongly.
+TEST(glsl_eye_normal_quaternion) {
+    const char* vs = "#extension GL_3DS_fragment_lighting : enable\n"
+                     "attribute vec4 pos; attribute vec3 nrm;\n"
+                     "void main() { gl3ds_EyeNormal = normalize(nrm); gl3ds_EyePosition = pos.xyz; gl_Position = pos; }";
+    char* log = nullptr;
+    size_t size = 0;
+    uint8_t* ctr = compile(vs, nullptr, &log, &size);
+    CHECK(ctr != nullptr);
+    if (!ctr) { free(log); return; }
+    int bad = 0, checked = 0;
+    for (int salt = 1; salt <= 20; salt++) {
+        Ref r;
+        r.salt = salt; r.range = 2.0f; r.lo = -1.0f;
+        Target* t = (Target*)calloc(1, sizeof(Target));
+        setupTarget(*t, ctr, r);
+        // the normal attribute the VM got
+        const CtrAttrib* At = (const CtrAttrib*)(ctr + t->h->attrOff);
+        float n[3] = {0, 0, 1};
+        for (uint32_t i = 0; i < t->h->attrCount; i++)
+            if (!strcmp(ctrStr(t->h, At[i].name), "nrm")) memcpy(n, t->vm.in[At[i].reg], 12);
+        float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len < 1e-3f || n[2] / len < -0.95f) { free(t); continue; }  // degenerate (-Z) keeps the identity
+        for (int c = 0; c < 3; c++) n[c] /= len;
+        t->vm.run();
+        float q[4];
+        CHECK(semValue(*t, 1, q));
+        // v = (0, 0, 1): c1 = q.xyz x v + q.w v, v' = v + 2 q.xyz x c1
+        float c1[3] = {q[1], -q[0], q[3]};
+        float v[3] = {2 * (q[1] * c1[2] - q[2] * c1[1]), 2 * (q[2] * c1[0] - q[0] * c1[2]), 1 + 2 * (q[0] * c1[1] - q[1] * c1[0])};
+        checked++;
+        for (int c = 0; c < 3; c++)
+            if (!(fabsf(v[c] - n[c]) <= 5e-3f)) {
+                if (bad < 3) std::printf("  salt %d: rotated (0,0,1)[%d] %g vs normal %g\n", salt, c, v[c], n[c]);
+                bad++;
+            }
+        free(t);
+    }
+    CHECK(checked > 10);
+    CHECK_EQ(bad, 0);
+    free(ctr);
+    free(log);
+}
+
 TEST(glsl_counts) { std::printf("  %d vertex shaders, %d programs checked\n", g_vsCases, g_fsCases); }
