@@ -1089,7 +1089,7 @@ void compileVertex(Arena& A, Strings& S, Diag& D, Shader* vs, const VaryingRoute
         Val* src = nullptr;
         Val tmp[4];
         if (!strcmp(rt.name, "gl3ds_EyeNormal") || !strcmp(rt.name, "gl3ds_EyePosition")) {
-            bool isN = rt.name[6] == 'N';
+            bool isN = !strcmp(rt.name, "gl3ds_EyeNormal");  // (was name[6] == 'N': always false, the normal went out as -n)
             Symbol* bs = vs->builtins[isN ? BV_3DS_EYENORMAL : BV_3DS_EYEPOSITION];
             if (!bs) D.error(0, "the fragment shader uses fragment lighting: the vertex shader must write %s", rt.name);
             Val* v = g->outputOf(rt.name);
