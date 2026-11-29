@@ -97,6 +97,8 @@ struct TextureObj {
     // depth textures / shadow comparison
     GLenum compareMode = GL_NONE, compareFunc = GL_LEQUAL;
     bool depthTex = false;
+    bool shadowPerspective = false; // GL_TEXTURE_SHADOW_PERSPECTIVE_3DS
+    float shadowBias = 0.0f;        // GL_TEXTURE_SHADOW_BIAS_3DS
     bool npot = false;              // stored resampled to a power of two
 };
 
@@ -233,6 +235,7 @@ struct PicaLights {
     uint32_t daCustomKey[8];
     uint32_t specCustomKey = 0;
     int clampHighlights = -1;
+    int bumpKey = -1, shadowKey = -1;
 };
 
 // GL_3DS_procedural_texture (proctex.cpp)
@@ -425,6 +428,13 @@ struct Context {
     bool lightModelTwoSide = false;
     bool lightModelLocalViewer = false;   // GL default: infinite viewer (view direction (0, 0, 1))
     bool separateSpecular = false;        // GL_LIGHT_MODEL_COLOR_CONTROL = GL_SEPARATE_SPECULAR_COLOR
+    // GL_3DS_lighting_maps
+    GLenum bumpMode = GL_NONE;
+    int bumpUnit = 0;
+    bool bumpReconstructZ = false;
+    GLbitfield shadowFlags = 0;
+    int shadowUnit = 0;
+    bool lightShadow[8] = {false};
     GLenum colorMaterialMode = GL_AMBIENT_AND_DIFFUSE;
     PicaLights pl;
 

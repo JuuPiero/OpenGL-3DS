@@ -46,6 +46,16 @@ static void applyDepthMap() {
     if (G.shadowPass) {
         // shadow maps keep the nearest depth: GL window depth (near = 0), never the W-buffer
         float offset = G.polygonOffsetFill ? (G.polyUnits + 4.0f * G.polyFactor) / 16777215.0f : 0.0f;
+        bool user = G.program && G.program->linked;
+        ProjInfo pi = analyzeProjection(G.projStack[G.projDepth]);
+        if (!user && pi.perspective && pi.zNear > 0.0f && pi.zFar > pi.zNear) {
+            // perspective light (GL_TEXTURE_SHADOW_PERSPECTIVE_3DS lookups): linear depth w / zFar.
+            // In W-buffer mode the PICA computes depth = z * scale + w * offset (the offset is
+            // multiplied by w too, per pixel): scale 0, offset 1 / zFar gives exactly w / zFar
+            C3D_DepthMap(false, 0.0f, 1.0f / pi.zFar + offset);
+            G.wBufferActive = false;
+            return;
+        }
         C3D_DepthMap(true, G.depthFar - G.depthNear, G.depthFar + offset);
         G.wBufferActive = false;
         return;
@@ -267,6 +277,8 @@ TextureObj* unitTexture(int u) {
     }
     bool custom = (G.program && G.program->linked) || G.texCombiners;
     if (!custom) return ffUnitTexture(u);
+    // unit 0 samples the cube map while GL_TEXTURE_CUBE_MAP is enabled (or when no 2D texture is bound)
+    if (u == 0 && G.textureCube[0] && textureComplete(G.boundCube[0])) return G.boundCube[0];
     if (u == 0 && !textureComplete(G.bound2D[0]) && textureComplete(G.boundCube[0])) return G.boundCube[0];
     return G.bound2D[u];
 }
@@ -357,6 +369,16 @@ uint8_t usedTextureUnits() {
     } else {
         for (int u = 0; u < 3; u++)
             if (ffUnitTexture(u)) mask |= 1 << u;
+    }
+    // GL_3DS_lighting_maps: the bump / shadow units feed the lighting unit directly
+    if (custom && lightingActive()) {
+        uint8_t extra = 0;
+        if (G.bumpMode != GL_NONE) extra |= (uint8_t)(1u << G.bumpUnit);
+        if (G.shadowFlags) extra |= (uint8_t)(1u << G.shadowUnit);
+        for (int u = 0; u < 3; u++) {
+            if (!(extra & (1 << u)) || (mask & (1 << u))) continue;
+            if (textureComplete(unitTexture(u))) mask |= 1 << u;
+        }
     }
     return mask;
 }
@@ -489,7 +511,7 @@ static void applyTextures() {
                 // shadow lookup: texcoord0 (s, t) without division, reference depth = texcoord0w
                 t->tex.param &= ~GPU_TEXTURE_MODE(7);
                 t->tex.param |= GPU_TEXTURE_MODE(GPU_TEX_SHADOW_2D) | GPU_TEXTURE_SHADOW_PARAM;
-                C3D_TexShadowParams(false, 0.0f);
+                C3D_TexShadowParams(t->shadowPerspective && !glslFs(), t->shadowBias);
             }
             C3D_TexBind(u, &t->tex);
         } else {

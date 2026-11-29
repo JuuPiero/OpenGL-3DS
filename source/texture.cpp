@@ -735,6 +735,8 @@ static void texParam(GLenum target, GLenum pname, const GLfloat* fv, GLint iv) {
         case GL_GENERATE_MIPMAP: t->generateMipmap = iv != 0; return;
         case GL_TEXTURE_COMPARE_MODE: t->compareMode = e; break;
         case GL_TEXTURE_COMPARE_FUNC: t->compareFunc = e; break;
+        case GL_TEXTURE_SHADOW_PERSPECTIVE_3DS: t->shadowPerspective = iv != 0; break;
+        case GL_TEXTURE_SHADOW_BIAS_3DS: t->shadowBias = fv ? fv[0] : (float)iv; break;
         case GL_DEPTH_TEXTURE_MODE: return;
         default: GL3DS_ERR(GL_INVALID_ENUM); return;
     }
@@ -747,7 +749,7 @@ void glTexParameteri(GLenum target, GLenum pname, GLint param) {
 }
 
 void glTexParameterf(GLenum target, GLenum pname, GLfloat param) {
-    if (pname == GL_TEXTURE_LOD_BIAS || pname == GL_TEXTURE_MIN_LOD || pname == GL_TEXTURE_MAX_LOD) texParam(target, pname, &param, (GLint)param);
+    if (pname == GL_TEXTURE_LOD_BIAS || pname == GL_TEXTURE_MIN_LOD || pname == GL_TEXTURE_MAX_LOD || pname == GL_TEXTURE_SHADOW_BIAS_3DS) texParam(target, pname, &param, (GLint)param);
     else glTexParameteri(target, pname, (GLint)param);
 }
 
@@ -762,7 +764,7 @@ void glTexParameteriv(GLenum target, GLenum pname, const GLint* params) {
 }
 
 void glTexParameterfv(GLenum target, GLenum pname, const GLfloat* params) {
-    if (pname == GL_TEXTURE_BORDER_COLOR || pname == GL_TEXTURE_LOD_BIAS || pname == GL_TEXTURE_MIN_LOD || pname == GL_TEXTURE_MAX_LOD)
+    if (pname == GL_TEXTURE_BORDER_COLOR || pname == GL_TEXTURE_LOD_BIAS || pname == GL_TEXTURE_MIN_LOD || pname == GL_TEXTURE_MAX_LOD || pname == GL_TEXTURE_SHADOW_BIAS_3DS)
         texParam(target, pname, params, (GLint)params[0]);
     else glTexParameteri(target, pname, (GLint)params[0]);
 }

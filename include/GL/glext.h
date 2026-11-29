@@ -311,6 +311,38 @@ GLAPI void GLAPIENTRY glLightLut3DS(GLenum light, GLenum lut, const GLfloat* val
 GLAPI void GLAPIENTRY glMaterialLut3DS(GLenum input, const GLfloat* values);
 
 /* ------------------------------------------------------------------------------------------ */
+/* GL_3DS_lighting_maps: bump / normal mapping and shadow attenuation in PICA fragment lighting. */
+/* ------------------------------------------------------------------------------------------ */
+/* glLightingBumpMap3DS(mode, unit, reconstructZ): the lighting normal comes from texture unit  */
+/* `unit` (0..2): mode GL_NORMAL_MAP (tangent-space normal, rgb * 2 - 1, rotated into eye space */
+/* by the vertex shader's normal quaternion), GL_TANGENT_MAP_3DS (the texture perturbs the      */
+/* tangent instead) or GL_NONE. reconstructZ = GL_TRUE: z = sqrt(1 - x^2 - y^2) instead of the  */
+/* blue channel. The fixed-function vertex shaders build the quaternion from the normal alone   */
+/* (rotation of +Z onto it, arbitrary tangent): tangent-space maps need a vertex shader that    */
+/* outputs a full tangent frame. The unit is sampled even when no combiner stage names it.     */
+#define GL_TANGENT_MAP_3DS                0x9A80
+GLAPI void GLAPIENTRY glLightingBumpMap3DS(GLenum mode, GLint unit, GLboolean reconstructZ);
+/* glLightingShadow3DS(flags, unit): the lighting of every light enabled with glLightShadow3DS is */
+/* multiplied by the texture of `unit` (a shadow map compared on unit 0: 1 lit, 0 in shadow).    */
+/* flags: GL_SHADOW_PRIMARY_3DS (diffuse), GL_SHADOW_SECONDARY_3DS (specular), GL_SHADOW_ALPHA_3DS */
+/* (use the texture alpha), GL_SHADOW_INVERT_3DS; 0 disables. Ambient light is not attenuated.  */
+#define GL_SHADOW_PRIMARY_3DS             0x0001
+#define GL_SHADOW_SECONDARY_3DS           0x0002
+#define GL_SHADOW_INVERT_3DS              0x0004
+#define GL_SHADOW_ALPHA_3DS               0x0008
+GLAPI void GLAPIENTRY glLightingShadow3DS(GLbitfield flags, GLint unit);
+GLAPI void GLAPIENTRY glLightShadow3DS(GLenum light, GLboolean enable);
+/* Shadow map lookups (depth textures with GL_TEXTURE_COMPARE_MODE on unit 0):
+ *  GL_TEXTURE_SHADOW_PERSPECTIVE_3DS (glTexParameteri, default GL_FALSE): s and t are divided by
+ *    texcoord0w (the reference depth) per pixel -- for a perspective light (spot) store
+ *    k * w_clip in r (k = 1 / zFar of the light) and k * (0.5 x + 0.5 w), k * (0.5 y + 0.5 w) in
+ *    s, t; the shadow pass of a perspective projection then stores the same linear depth
+ *    w / zFar (instead of the window depth of orthographic projections).
+ *  GL_TEXTURE_SHADOW_BIAS_3DS (glTexParameterf, default 0): subtracted from the reference depth. */
+#define GL_TEXTURE_SHADOW_PERSPECTIVE_3DS 0x9A81
+#define GL_TEXTURE_SHADOW_BIAS_3DS        0x9A82
+
+/* ------------------------------------------------------------------------------------------ */
 /* GL_3DS_procedural_texture: the PICA's procedural texture unit (texture unit 3). A texel is    */
 /* color_lut( rgb_map( F(u', v') ) ) where u', v' are the texture coordinates of set N after  */
 /* noise, shift and clamp, F a map function and the maps 128-entry tables. The fixed pipeline  */

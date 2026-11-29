@@ -136,6 +136,27 @@ void uploadLighting() {
         C3D_LightEnvClampHighlights(&pl.env, clamp != 0);
         pl.clampHighlights = clamp;
     }
+    // GL_3DS_lighting_maps
+    int bump = G.bumpMode == GL_NORMAL_MAP ? GPU_BUMP_AS_BUMP : G.bumpMode == GL_TANGENT_MAP_3DS ? GPU_BUMP_AS_TANG : GPU_BUMP_NOT_USED;
+    int bumpKey = bump | (G.bumpUnit << 4) | (G.bumpReconstructZ ? 0x100 : 0);
+    if (bumpKey != pl.bumpKey) {
+        C3D_LightEnvBumpMode(&pl.env, (GPU_BUMPMODE)bump);
+        C3D_LightEnvBumpSel(&pl.env, G.bumpUnit);
+        // citro3d: true = z taken from the map, false = reconstructed from x, y
+        C3D_LightEnvBumpNormalZ(&pl.env, !G.bumpReconstructZ);
+        pl.bumpKey = bumpKey;
+    }
+    int shadowKey = (int)G.shadowFlags | (G.shadowUnit << 8);
+    if (shadowKey != pl.shadowKey) {
+        u32 mode = 0;
+        if (G.shadowFlags & GL_SHADOW_PRIMARY_3DS) mode |= GPU_SHADOW_PRIMARY;
+        if (G.shadowFlags & GL_SHADOW_SECONDARY_3DS) mode |= GPU_SHADOW_SECONDARY;
+        if (G.shadowFlags & GL_SHADOW_INVERT_3DS) mode |= GPU_INVERT_SHADOW;
+        if (G.shadowFlags & GL_SHADOW_ALPHA_3DS) mode |= GPU_SHADOW_ALPHA;
+        C3D_LightEnvShadowMode(&pl.env, mode);
+        C3D_LightEnvShadowSel(&pl.env, G.shadowUnit);
+        pl.shadowKey = shadowKey;
+    }
 
     int enabled = 0;
     for (int i = 0; i < 8; i++) {
@@ -161,6 +182,7 @@ void uploadLighting() {
         else pos = FVec4_New(s.position[0], s.position[1], s.position[2], 0.0f);
         C3D_LightPosition(L, &pos);
         C3D_LightTwoSideDiffuse(L, G.lightModelTwoSide);
+        C3D_LightShadowEnable(L, G.shadowFlags != 0 && G.lightShadow[i]);
         if (positional && s.customSpot) {
             if (pl.spotCustomKey[i] != s.spotVersion + 1) {
                 float data[512];
@@ -458,6 +480,44 @@ void glMaterialLut3DS(GLenum input, const GLfloat* values) {
     m.lutInput = input;
     m.customLut = true;
     m.lutVersion++;
+    markDirty(D_LIGHTING);
+}
+
+}  // extern "C"
+
+// ---------------------------------------------------------------------- GL_3DS_lighting_maps
+
+extern "C" {
+
+void glLightingBumpMap3DS(GLenum mode, GLint unit, GLboolean reconstructZ) {
+    if (mode != GL_NONE && mode != GL_NORMAL_MAP && mode != GL_TANGENT_MAP_3DS) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    if (unit < 0 || unit > 2) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    bool rz = reconstructZ != GL_FALSE;
+    if (G.bumpMode == mode && G.bumpUnit == unit && G.bumpReconstructZ == rz) return;
+    flushPending();
+    G.bumpMode = mode;
+    G.bumpUnit = unit;
+    G.bumpReconstructZ = rz;
+    markDirty(D_LIGHTING | D_TEXTURES | D_TEXENV);
+}
+
+void glLightingShadow3DS(GLbitfield flags, GLint unit) {
+    if (unit < 0 || unit > 2) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    flags &= GL_SHADOW_PRIMARY_3DS | GL_SHADOW_SECONDARY_3DS | GL_SHADOW_INVERT_3DS | GL_SHADOW_ALPHA_3DS;
+    if (G.shadowFlags == flags && G.shadowUnit == unit) return;
+    flushPending();
+    G.shadowFlags = flags;
+    G.shadowUnit = unit;
+    markDirty(D_LIGHTING | D_TEXTURES | D_TEXENV);
+}
+
+void glLightShadow3DS(GLenum light, GLboolean enable) {
+    int i = lightIndex(light);
+    if (i < 0) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    bool on = enable != GL_FALSE;
+    if (G.lightShadow[i] == on) return;
+    flushPending();
+    G.lightShadow[i] = on;
     markDirty(D_LIGHTING);
 }
 
