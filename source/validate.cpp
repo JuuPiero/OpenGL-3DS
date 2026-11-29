@@ -52,7 +52,7 @@ static void applyDepthMap() {
     if (G.polygonOffsetFill) {
         // units of the 24-bit depth buffer; the PICA has no slope term: `factor` is applied as
         // a constant of 4 units per unit of factor (documented approximation)
-        offset = (G.polyUnits + 4.0f * G.polyFactor) / 16777215.0f;
+        offset = (G.polyUnits + (G.cpuSlopeOffset ? 0.0f : 4.0f * G.polyFactor)) / 16777215.0f;
     }
     float scale, bias = 1.0f - f - offset;  // PICA depth = 1 - window depth
     if (w) scale = -(f - n) / pi.zNear;     // depth = scale * z_clip + bias (linear in eye z)

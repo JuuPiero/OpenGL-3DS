@@ -446,6 +446,10 @@ static void setCap(GLenum cap, bool on) {
         case GL_TEXTURE_COMBINERS_3DS:
             if (G.texCombiners != on) { G.texCombiners = on; markDirty(D_TEXENV | D_TEXTURES); }
             return;
+        case GL_LINE_STIPPLE: G.lineStipple = on; return;
+        case GL_POINT_SPRITE: G.pointSprite = on; return;
+        case GL_POLYGON_OFFSET_LINE: G.polygonOffsetLine = on; return;
+        case GL_POLYGON_OFFSET_POINT: G.polygonOffsetPoint = on; return;
         case GL_NORMALIZE: G.normalize = on; return;          // normals are always normalized
         case GL_RESCALE_NORMAL: G.rescaleNormal = on; return;
         case GL_DITHER: G.dither = on; return;                // PICA output is not dithered
@@ -480,6 +484,10 @@ GLboolean glIsEnabled(GLenum cap) {
         case GL_POLYGON_OFFSET_FILL: return G.polygonOffsetFill;
         case GL_TEXTURE_2D: return G.texture2D[G.activeTexture];
         case GL_TEXTURE_COMBINERS_3DS: return G.texCombiners;
+        case GL_LINE_STIPPLE: return G.lineStipple;
+        case GL_POINT_SPRITE: return G.pointSprite;
+        case GL_POLYGON_OFFSET_LINE: return G.polygonOffsetLine;
+        case GL_POLYGON_OFFSET_POINT: return G.polygonOffsetPoint;
         case GL_NORMALIZE: return G.normalize;
         case GL_RESCALE_NORMAL: return G.rescaleNormal;
         case GL_DITHER: return G.dither;
@@ -521,7 +529,9 @@ static int getValues(GLenum pname, float* f, bool* isInt) {
         case GL_RED_BITS: case GL_GREEN_BITS: case GL_BLUE_BITS: case GL_ALPHA_BITS: return one(8);
         case GL_DEPTH_BITS: return one(24);
         case GL_STENCIL_BITS: return one(8);
-        case GL_ALIASED_POINT_SIZE_RANGE: case GL_ALIASED_LINE_WIDTH_RANGE: f[0] = 1; f[1] = 1; return 2;
+        case GL_ALIASED_POINT_SIZE_RANGE: f[0] = 1; f[1] = 255; return 2;
+        case GL_ALIASED_LINE_WIDTH_RANGE: f[0] = 1; f[1] = 128; return 2;
+        case GL_POLYGON_MODE: f[0] = (float)G.polygonModeFront; f[1] = (float)G.polygonModeBack; return 2;
         case GL_NUM_COMPRESSED_TEXTURE_FORMATS: return one(3);
         case GL_COMPRESSED_TEXTURE_FORMATS:
             f[0] = GL_ETC1_RGB8_OES; f[1] = GL_ETC1_RGB8_NATIVE_3DS; f[2] = GL_ETC1_ALPHA4_NATIVE_3DS; return 3;
@@ -591,6 +601,10 @@ static int getValues(GLenum pname, float* f, bool* isInt) {
         case GL_POLYGON_OFFSET_UNITS: return one(G.polyUnits);
         case GL_LINE_WIDTH: return one(G.lineWidth);
         case GL_POINT_SIZE: return one(G.pointSize);
+        case GL_LINE_STIPPLE_REPEAT: return one((float)G.stippleFactor);
+        case GL_LINE_STIPPLE_PATTERN: return one((float)G.stipplePattern);
+        case GL_POINT_SIZE_MIN: return one(G.pointSizeMin);
+        case GL_POINT_SIZE_MAX: return one(G.pointSizeMax);
         case GL_CURRENT_COLOR: memcpy(f, G.curColor, 16); return 4;
         case GL_CURRENT_NORMAL: memcpy(f, G.curNormal, 12); return 3;
         case GL_CURRENT_TEXTURE_COORDS: memcpy(f, G.curTexCoord[G.activeTexture], 16); return 4;

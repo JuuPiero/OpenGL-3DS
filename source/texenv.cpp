@@ -82,6 +82,7 @@ static bool channelMask(GLenum channel, bool* rgb, bool* alpha) {
 extern "C" {
 
 void glTexEnvi(GLenum target, GLenum pname, GLint param) {
+    if (target == GL_POINT_SPRITE && pname == GL_COORD_REPLACE) { flushPending(); G.coordReplace[G.activeTexture] = param != 0; return; }
     if (pname == GL_TEXTURE_ENV_COLOR) { GL3DS_ERR(GL_INVALID_ENUM); return; }
     texEnv(target, pname, nullptr, param);
 }

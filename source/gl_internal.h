@@ -332,6 +332,15 @@ struct Context {
     float polyFactor = 0.0f, polyUnits = 0.0f;
     GLenum shadeModel = GL_SMOOTH;
     float lineWidth = 1.0f, pointSize = 1.0f;
+    GLenum polygonModeFront = GL_FILL, polygonModeBack = GL_FILL;
+    bool lineStipple = false, pointSprite = false, polygonOffsetLine = false, polygonOffsetPoint = false;
+    int stippleFactor = 1;
+    uint16_t stipplePattern = 0xFFFF;
+    bool coordReplace[3] = {false, false, false};
+    float pointSizeMin = 0.0f, pointSizeMax = 255.0f;
+    float pointAtten[3] = {1.0f, 0.0f, 0.0f};
+    bool cpuSlopeOffset = false;          // expand.cpp applies the slope term of the polygon offset
+    bool expanding = false;               // inside a CPU expansion (expand.cpp)
     int unpackAlignment = 4, packAlignment = 4;
     int depthMode = GL3DS_DEPTH_AUTO;
     bool everStencil = false;            // stencil test was used: depth-only clears keep stencil
@@ -439,6 +448,9 @@ void uploadLighting();
 void uploadFog();
 
 // draws (arrays.cpp)
+bool needsExpansion(GLenum mode);
+void expandArrays(GLenum mode, GLint first, GLsizei count, GLenum itype, const void* indices);
+void expandImmediate(uint8_t* base, uint32_t count, uint16_t stride, uint8_t layout, GLenum mode);
 void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum indexType, const void* indices,
                   bool rangeKnown, uint32_t rmin, uint32_t rmax);
 

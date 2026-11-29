@@ -1,5 +1,6 @@
 // Immediate mode (glBegin / glEnd), written straight into the vertex ring.
 //
+// Points / lines / flat shading / polygon modes are expanded by expand.cpp at draw time.
 // Layout per vertex: position float4, color ubyte4, [normal float3 when lighting],
 // [texcoord float2 per sampled unit]. Consecutive glBegin(GL_TRIANGLES) / glBegin(GL_QUADS)
 // blocks with no state change in between are merged into one draw: any state change
@@ -11,7 +12,7 @@ namespace gl3ds {
 uint8_t usedTextureUnits();
 void drawImmediateBatch(uint8_t* base, uint32_t count, uint16_t stride, uint8_t layout, GLenum mode);
 
-static bool mergeable(GLenum m) { return m == GL_TRIANGLES || m == GL_QUADS; }
+static bool mergeable(GLenum m) { return m == GL_TRIANGLES || m == GL_QUADS || m == GL_POINTS || m == GL_LINES; }
 
 void flushImmediate() {
     ImmediateState& im = G.imm;
@@ -25,7 +26,7 @@ void flushImmediate() {
 static void emitVertex(float x, float y, float z, float w) {
     ImmediateState& im = G.imm;
     if (!im.inside) return;
-    if (im.mode <= GL_LINE_STRIP) return;  // points / lines: not drawable on the PICA
+    // points / lines are expanded on the CPU when the batch is drawn (expand.cpp)
     uint32_t used = (uint32_t)(im.base - G.ring) + im.count * im.stride;
     if (used + im.stride > G.ringSize) {
         // ring full: wait for the GPU, move this batch to the start of the ring
@@ -107,6 +108,9 @@ void glEnd(void) {
     uint32_t keep = n;
     if (im.mode == GL_TRIANGLES) keep = n - n % 3;
     else if (im.mode == GL_QUADS) keep = n & ~3u;
+    else if (im.mode == GL_POINTS) keep = n;
+    else if (im.mode == GL_LINES) keep = n & ~1u;
+    else if (im.mode == GL_LINE_STRIP || im.mode == GL_LINE_LOOP) keep = n < 2 ? 0 : n;
     else if (n < 3) keep = 0;
     if (keep != n) {
         im.count = im.primStart + keep;

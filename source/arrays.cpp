@@ -181,6 +181,11 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
     const bool user = G.program && G.program->linked;
     if (G.program && !G.program->linked) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
     // with a geometry shader every GL mode is a plain vertex stream the shader consumes
+    if (!user && needsExpansion(mode)) {
+        if (G.cullFace && G.cullMode == GL_FRONT_AND_BACK && mode > GL_LINE_STRIP) return;
+        expandArrays(mode, first, count, itype, indices);
+        return;
+    }
     const bool geometry = user && G.program->gs;
     const bool quads = mode == GL_QUADS && !geometry;
     int prim = geometry ? (int)pica::PRIM_GEOMETRY : quads ? (int)pica::PRIM_TRIANGLES : mapPrimitive(mode);
@@ -343,6 +348,7 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
 
 // Immediate-mode batches: vertices already in the ring with the fixed layout of immediate.cpp.
 void drawImmediateBatch(uint8_t* base, uint32_t count, uint16_t stride, uint8_t layout, GLenum mode) {
+    if (needsExpansion(mode)) { expandImmediate(base, count, stride, layout, mode); return; }
     if (count < 3) return;
     if (G.cullFace && G.cullMode == GL_FRONT_AND_BACK) return;
     const bool quads = mode == GL_QUADS;
