@@ -105,6 +105,9 @@ typedef struct gl3dsStats {
     float    cpuMs, gpuMs;     /* citro3d processing / drawing time of the last frame */
     unsigned glslBaked;        /* GLSL programs loaded from baked containers (gl3dsRegisterBakedPrograms) so far */
     unsigned glslCompiled;     /* GLSL programs compiled at run time so far */
+    float    waitMs;           /* time the CPU spent waiting during the last frame: the frame start
+                                  (previous frame + vblank with vsync) and mid-frame flushes. CPU
+                                  work of a frame = wall time between swaps - waitMs */
 } gl3dsStats;
 
 void gl3dsGetStats(gl3dsStats* stats);

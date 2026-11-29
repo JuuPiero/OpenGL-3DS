@@ -128,7 +128,9 @@ void applyFramebuffer() {
 
 void ensureFrame() {
     if (!G.inFrame) {
+        uint64_t w0 = svcGetSystemTick();
         C3D_FrameBegin((G.flags & GL3DS_INIT_VSYNC_OFF) ? 0 : C3D_FRAME_SYNCDRAW);
+        G.frameWaitTicks += svcGetSystemTick() - w0;
         G.inFrame = true;
         // FrameBegin waited for the previous frame: everything submitted so far is complete
         G.completed = G.stamp - 1;
@@ -149,7 +151,9 @@ void gpuFlushAndWait() {
         if (G.screens[i]) G.screens[i]->used = false;
     }
     C3D_FrameEnd(0);
+    uint64_t w0 = svcGetSystemTick();
     C3D_FrameBegin(0);  // waits for the queue
+    G.frameWaitTicks += svcGetSystemTick() - w0;
     for (int i = 0; i < 3; i++)
         if (G.screens[i]) G.screens[i]->used = used[i];
     G.completed = G.stamp;
@@ -177,7 +181,9 @@ void gpuBeginSync() {
 }
 void gpuEndSync() {
     if (!g_syncInFrame) return;
+    uint64_t w0 = svcGetSystemTick();
     C3D_FrameBegin(0);
+    G.frameWaitTicks += svcGetSystemTick() - w0;
     for (int i = 0; i < 3; i++)
         if (G.screens[i]) G.screens[i]->used = g_syncUsed[i];
     G.completed = G.stamp;
@@ -358,6 +364,8 @@ void gl3dsSwapBuffers(void) {
     G.stats.commandBytes = (unsigned)(C3D_GetCmdBufUsage() * (float)G.cmdBufBytes);
     G.stats.cpuMs = C3D_GetProcessingTime();
     G.stats.gpuMs = C3D_GetDrawingTime();
+    G.stats.waitMs = (float)((double)G.frameWaitTicks / (SYSCLOCK_ARM11 / 1000.0));
+    G.frameWaitTicks = 0;
     G.frameDraws = G.frameVerts = G.frameFlushes = 0;
     G.ringPeak = 0;
 }

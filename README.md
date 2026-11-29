@@ -322,7 +322,9 @@ cũ được giữ khi gắn) hoặc **renderbuffer màu**; renderbuffer depth /
 **Nền tảng (`gl3ds.h`)**: `gl3dsInit/InitEx/Exit`, `gl3dsSwapBuffers`, `gl3dsSelectScreen`,
 `gl3dsSelectEye`, `gl3dsGet3DSlider`, `gl3dsStereoFrustumf`, `gl3dsDepthMode`,
 `gl3dsClipFixMatrix` / `gl3dsFixProjection` (shader picasso), `gl3dsShaderEntry`,
-`gl3dsProgramGeometryStride`, `gl3dsRegisterBakedPrograms` / `gl3dsGlslHash`, `gl3dsGetStats`.
+`gl3dsProgramGeometryStride`, `gl3dsRegisterBakedPrograms` / `gl3dsGlslHash`, `gl3dsGetStats` (`waitMs` = thời gian CPU
+phải chờ trong frame trước: lúc bắt đầu frame — frame trước + VBlank — và các lần flush giữa frame;
+thời gian CPU thật của một frame = thời gian giữa hai lần swap − `waitMs`).
 
 ## Extension
 

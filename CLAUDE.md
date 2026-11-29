@@ -251,3 +251,7 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
   WRITE | UNSYNCHRONIZED | PERSISTENT at frame start, written at increasing offsets; when it fills
   up mid-frame, map again with INVALIDATE_BUFFER (orphan). Frames are synchronized at their first
   draw (SYNCDRAW), so frame N+2 may rewrite frame N's buffer; with GL3DS_INIT_VSYNC_OFF it may not.
+- `gl3dsStats::waitMs`: ticks spent in `C3D_FrameBegin` (lazy frame start = wait for the previous
+  frame and, with vsync, the vblank pacing of citro3d's FrameSync) + mid-frame flushes / sync
+  read-backs, reported at swap. A frame's CPU cost = wall time between swaps - waitMs (TwoDS's
+  `Application::frameCpuMs`); measuring around the draw calls alone includes the vsync wait.

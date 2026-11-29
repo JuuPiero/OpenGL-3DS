@@ -461,6 +461,7 @@ struct Context {
     // statistics
     gl3dsStats stats;
     uint32_t frameDraws = 0, frameVerts = 0, frameFlushes = 0;
+    uint64_t frameWaitTicks = 0;  // time spent waiting for the GPU / vblank in this frame
 
     // validate() caches
     C3D_AttrInfo lastAttr;
