@@ -238,3 +238,16 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
   easy to get wrong (they were written as real newlines) — use the Edit / Write tools for code.
 - Citra may die with `vk::OutOfDeviceMemoryError` when the host is low on memory: retry later and
   restore any screenshot that run overwrote.
+
+## GL_EXT_map_buffer_range (added for TwoDS)
+- `glMapBufferRange` (arrays.cpp): INVALIDATE_BUFFER swaps in new storage only when the buffer is in
+  use (no copy, old storage deferred-freed); UNSYNCHRONIZED skips copy-on-write; anything else that
+  writes goes through `bufferPrepareWrite` (copy-on-write). `GL_MAP_PERSISTENT_BIT_EXT` is accepted:
+  draws never check `mapped` (they read `b->data` at draw time), so persistent streaming works.
+- Data written into mapped buffers needs no cache maintenance: citro3d's `C3D_FrameEnd(0)` flushes
+  the whole linear heap from the data cache (verified: renderqueue.o references
+  `__ctru_linear_heap` + `GSPGPU_FlushDataCache`); mid-frame flushes use the same FrameEnd(0).
+- Streaming pattern (TwoDS GLDevice, examples/vbo): one buffer per frame (two alternating), mapped
+  WRITE | UNSYNCHRONIZED | PERSISTENT at frame start, written at increasing offsets; when it fills
+  up mid-frame, map again with INVALIDATE_BUFFER (orphan). Frames are synchronized at their first
+  draw (SYNCDRAW), so frame N+2 may rewrite frame N's buffer; with GL3DS_INIT_VSYNC_OFF it may not.

@@ -64,6 +64,8 @@ struct BufferObj {
     uint32_t size = 0;
     GLenum usage = GL_STATIC_DRAW;
     bool mapped = false;
+    uint32_t mapOffset = 0, mapLength = 0;  // glMapBufferRange
+    GLbitfield mapAccess = 0;
     uint32_t useStamp = 0;
 };
 

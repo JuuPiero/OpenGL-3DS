@@ -627,6 +627,9 @@ void glGetBufferParameteriv(GLenum target, GLenum pname, GLint* params) {
         case GL_BUFFER_USAGE: *params = (GLint)(*slot)->usage; break;
         case GL_BUFFER_ACCESS: *params = GL_WRITE_ONLY; break;
         case GL_BUFFER_MAPPED: *params = (*slot)->mapped; break;
+        case GL_BUFFER_ACCESS_FLAGS: *params = (GLint)(*slot)->mapAccess; break;
+        case GL_BUFFER_MAP_OFFSET: *params = (GLint)(*slot)->mapOffset; break;
+        case GL_BUFFER_MAP_LENGTH: *params = (GLint)(*slot)->mapLength; break;
         default: GL3DS_ERR(GL_INVALID_ENUM);
     }
 }
@@ -649,7 +652,62 @@ GLboolean glUnmapBuffer(GLenum target) {
     BufferObj* b = *slot;
     if (!b || !b->mapped) { GL3DS_ERR(GL_INVALID_OPERATION); return GL_FALSE; }
     b->mapped = false;
+    b->mapAccess = 0;
+    b->mapOffset = b->mapLength = 0;
     return GL_TRUE;
+}
+
+// GL_EXT_map_buffer_range: see glext.h. Orphaning (INVALIDATE_BUFFER) swaps the storage without a
+// copy; UNSYNCHRONIZED skips copy-on-write (streaming: the caller never rewrites data in use).
+void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) {
+    BufferObj** slot = bufferTarget(target);
+    if (!slot) { GL3DS_ERR(GL_INVALID_ENUM); return nullptr; }
+    BufferObj* b = *slot;
+    if (!b || !b->data || b->mapped) { GL3DS_ERR(GL_INVALID_OPERATION); return nullptr; }
+    const GLbitfield known = GL_MAP_READ_BIT | GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
+                             GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_UNSYNCHRONIZED_BIT |
+                             GL_MAP_PERSISTENT_BIT_EXT | GL_MAP_COHERENT_BIT_EXT;
+    if (offset < 0 || length <= 0 || (uint64_t)offset + (uint64_t)length > b->size || (access & ~known) ||
+        !(access & (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT))) {
+        GL3DS_ERR(GL_INVALID_VALUE);
+        return nullptr;
+    }
+    // GL ES 3.0: invalidate / unsynchronized are write-only options
+    if ((access & GL_MAP_READ_BIT) &&
+        (access & (GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT))) {
+        GL3DS_ERR(GL_INVALID_OPERATION);
+        return nullptr;
+    }
+    if ((access & GL_MAP_FLUSH_EXPLICIT_BIT) && !(access & GL_MAP_WRITE_BIT)) {
+        GL3DS_ERR(GL_INVALID_OPERATION);
+        return nullptr;
+    }
+    flushImmediate();
+    if (access & GL_MAP_INVALIDATE_BUFFER_BIT) {
+        if (objectInUse(b->useStamp)) {
+            uint8_t* n = (uint8_t*)linearAllocTracked(b->size);
+            if (!n) { GL3DS_ERR(GL_OUT_OF_MEMORY); return nullptr; }
+            deferFree(b->data, false);
+            b->data = n;
+            b->useStamp = 0;
+        }
+    } else if (!(access & GL_MAP_UNSYNCHRONIZED_BIT) && (access & GL_MAP_WRITE_BIT)) {
+        if (!bufferPrepareWrite(b)) { GL3DS_ERR(GL_OUT_OF_MEMORY); return nullptr; }
+    }
+    b->mapped = true;
+    b->mapAccess = access;
+    b->mapOffset = (uint32_t)offset;
+    b->mapLength = (uint32_t)length;
+    return b->data + offset;
+}
+
+void glFlushMappedBufferRange(GLenum target, GLintptr offset, GLsizeiptr length) {
+    BufferObj** slot = bufferTarget(target);
+    if (!slot) { GL3DS_ERR(GL_INVALID_ENUM); return; }
+    BufferObj* b = *slot;
+    if (!b || !b->mapped || !(b->mapAccess & GL_MAP_FLUSH_EXPLICIT_BIT)) { GL3DS_ERR(GL_INVALID_OPERATION); return; }
+    if (offset < 0 || length < 0 || (uint64_t)offset + (uint64_t)length > b->mapLength) { GL3DS_ERR(GL_INVALID_VALUE); return; }
+    // nothing to do: linear memory is flushed from the data cache when the frame is submitted
 }
 
 }  // extern "C"

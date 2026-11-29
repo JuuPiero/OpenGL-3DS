@@ -1,10 +1,13 @@
 // Buffer objects: an interleaved VBO (position, normal, color in one 28-byte vertex) with a
 // 16-bit index buffer, a heightfield whose vertices are rewritten every frame with
-// glBufferSubData (and glMapBuffer for its colors), and a cube drawn from 8-bit indices in an
-// index buffer. 25 small tori are drawn as separate draw calls. The bottom screen is a libctru
-// console (GL3DS_INIT_NO_BOTTOM) printing gl3dsGetStats().
+// glBufferSubData (and glMapBufferRange + GL_MAP_INVALIDATE_BUFFER_BIT for its colors), a cube
+// drawn from 8-bit indices in an index buffer, and a ring of 8 small cubes streamed through a
+// persistently mapped, unsynchronized buffer (GL_EXT_map_buffer_range: one buffer per frame,
+// written at increasing offsets, drawn while mapped). 25 small tori are drawn as separate draw
+// calls. The bottom screen is a libctru console (GL3DS_INIT_NO_BOTTOM) printing gl3dsGetStats().
 #include <3ds.h>
 #include <gl3ds.h>
+#include <GL/glext.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -92,6 +95,19 @@ int main(void) {
 
     GLuint buf[6];
     glGenBuffers(6, buf);
+    // streaming: two buffers (frames alternate), 8 cubes x 8 vertices x 3 floats each
+    GLuint stream[2];
+    glGenBuffers(2, stream);
+    for (int i = 0; i < 2; i++) {
+        glBindBuffer(GL_ARRAY_BUFFER, stream[i]);
+        glBufferData(GL_ARRAY_BUFFER, 8 * sizeof(cube8), NULL, GL_STREAM_DRAW);
+    }
+    // API checks: read + invalidate is an error, a range past the end too
+    glMapBufferRange(GL_ARRAY_BUFFER, 0, 16, GL_MAP_READ_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    GLenum errReadInvalidate = glGetError();
+    glMapBufferRange(GL_ARRAY_BUFFER, 0, 8 * sizeof(cube8) + 4, GL_MAP_WRITE_BIT);
+    GLenum errRange = glGetError();
+    int frameNo = 0;
     // torus: interleaved vertices + 16-bit indices
     glBindBuffer(GL_ARRAY_BUFFER, buf[0]);
     glBufferData(GL_ARRAY_BUFFER, sizeof(torus), torus, GL_STATIC_DRAW);
@@ -130,7 +146,9 @@ int main(void) {
         glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(heightPos), heightPos);
         glBufferSubData(GL_ARRAY_BUFFER, sizeof(heightPos), sizeof(heightNrm), heightNrm);
         glBindBuffer(GL_ARRAY_BUFFER, buf[3]);
-        unsigned char* col = (unsigned char*)glMapBuffer(GL_ARRAY_BUFFER, GL_WRITE_ONLY);
+        // orphan: new storage when the GPU may still read the old colors, no copy
+        unsigned char* col = (unsigned char*)glMapBufferRange(GL_ARRAY_BUFFER, 0, (HN + 1) * (HN + 1) * 4,
+                                                              GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
         for (int i = 0; i < (HN + 1) * (HN + 1); i++) {
             float h = heightPos[i * 3 + 1];
             col[i * 4 + 0] = (unsigned char)(80 + 400 * (h > 0 ? h : 0));
@@ -205,6 +223,34 @@ int main(void) {
         glScalef(0.35f, 0.35f, 0.35f);
         glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, (void*)0);
         glPopMatrix();
+        // 8 cubes streamed: CPU-rotated positions written at increasing offsets of this frame's
+        // buffer (mapped persistent + unsynchronized: the other frame's buffer may be in flight)
+        GLuint sb = stream[frameNo & 1];
+        glBindBuffer(GL_ARRAY_BUFFER, sb);
+        float* sp = (float*)glMapBufferRange(GL_ARRAY_BUFFER, 0, 8 * sizeof(cube8),
+                                             GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_PERSISTENT_BIT_EXT);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glColorPointer(4, GL_UNSIGNED_BYTE, 0, cubeCol8);  // client array (no buffer bound)
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buf[5]);
+        for (int k = 0; k < 8 && sp; k++) {
+            float a = t * 1.3f + k * 2.0f * (float)M_PI / 8, c = cosf(a * 2), s = sinf(a * 2);
+            float* out = sp + k * 24;
+            for (int v = 0; v < 8; v++) {
+                float x = cube8[v * 3] * 0.18f, y = cube8[v * 3 + 1] * 0.18f, z = cube8[v * 3 + 2] * 0.18f;
+                out[v * 3 + 0] = c * x - s * z + 1.6f * cosf(a) + 2.4f;
+                out[v * 3 + 1] = y + 1.6f * sinf(a) + 1.0f;
+                out[v * 3 + 2] = s * x + c * z + 0.5f;
+            }
+            glBindBuffer(GL_ARRAY_BUFFER, sb);
+            glVertexPointer(3, GL_FLOAT, 0, (void*)(uintptr_t)(k * sizeof(cube8)));
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, (void*)0);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, sb);
+        glUnmapBuffer(GL_ARRAY_BUFFER);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        frameNo++;
+
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         glDisableClientState(GL_COLOR_ARRAY);
         glDisable(GL_COLOR_MATERIAL);
@@ -222,9 +268,11 @@ int main(void) {
         printf("mid flushes  %8u\n", st.midFrameFlushes);
         printf("cpu %6.2f ms  gpu %6.2f ms\n", st.cpuMs, st.gpuMs);
         printf("glGetError   0x%04x\n", glGetError());
+        printf("map range checks 0x%04x 0x%04x\n", errReadInvalidate, errRange);  // 0502 0501
         t += 0.02f;
     }
     glDeleteBuffers(6, buf);
+    glDeleteBuffers(2, stream);
     gl3dsExit();
     return 0;
 }

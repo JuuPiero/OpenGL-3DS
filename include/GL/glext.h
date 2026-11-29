@@ -247,6 +247,31 @@ GLAPI void GLAPIENTRY glGenerateMipmap(GLenum target);
 #define GL_OES_compressed_ETC1_RGB8_texture 1
 #define GL_OES_mapbuffer 1
 
+/* GL_EXT_map_buffer_range (the GL ES 3.0 glMapBufferRange) + GL_EXT_buffer_storage's persistent
+ * bit. Buffer memory is linear memory read by the GPU in place:
+ *   GL_MAP_INVALIDATE_BUFFER_BIT  new storage if the GPU may still read the buffer (orphaning,
+ *                                 contents undefined), no copy
+ *   GL_MAP_UNSYNCHRONIZED_BIT     no copy-on-write: the application promises not to overwrite
+ *                                 data a recorded draw still needs (streaming ring buffers)
+ *   otherwise                     copy-on-write when the GPU may still read the buffer (like
+ *                                 glBufferSubData)
+ *   GL_MAP_PERSISTENT_BIT_EXT     draws may read the buffer while it stays mapped
+ * glFlushMappedBufferRange is a no-op (the data cache is flushed when a frame is submitted). */
+#define GL_EXT_map_buffer_range 1
+#define GL_MAP_READ_BIT                   0x0001
+#define GL_MAP_WRITE_BIT                  0x0002
+#define GL_MAP_INVALIDATE_RANGE_BIT       0x0004
+#define GL_MAP_INVALIDATE_BUFFER_BIT      0x0008
+#define GL_MAP_FLUSH_EXPLICIT_BIT         0x0010
+#define GL_MAP_UNSYNCHRONIZED_BIT         0x0020
+#define GL_MAP_PERSISTENT_BIT_EXT         0x0040
+#define GL_MAP_COHERENT_BIT_EXT           0x0080
+#define GL_BUFFER_ACCESS_FLAGS            0x911F
+#define GL_BUFFER_MAP_OFFSET              0x9121
+#define GL_BUFFER_MAP_LENGTH              0x9120
+GLAPI void* GLAPIENTRY glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access);
+GLAPI void GLAPIENTRY glFlushMappedBufferRange(GLenum target, GLintptr offset, GLsizeiptr length);
+
 /* ------------------------------------------------------------------------------------------ */
 /* GL_3DS_texture_combiners: direct access to the six PICA texture combiner (TEV) stages.      */
 /* Used when a program is current (programmable path), or for the fixed-function path when   */

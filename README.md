@@ -263,7 +263,8 @@ test; xem phần [Ví dụ](#ví-dụ). Riêng shadow map chưa kiểm tra đư�
 - Primitive: mọi kiểu GL (điểm / đường được mở rộng thành tam giác, `GL_QUADS` / `QUAD_STRIP` /
   `POLYGON` thành tam giác).
 - VBO/IBO: `glGenBuffers`, `glBindBuffer`, `glBufferData` (orphaning), `glBufferSubData`
-  (copy-on-write nếu GPU còn đọc), `glMapBuffer/glUnmapBuffer`, `glGetBufferParameteriv`.
+  (copy-on-write nếu GPU còn đọc), `glMapBuffer/glUnmapBuffer`, `glMapBufferRange` /
+  `glFlushMappedBufferRange` (GL ES 3.0, xem `GL_EXT_map_buffer_range`), `glGetBufferParameteriv`.
 - Mảng phía client được copy (chỉ khoảng đỉnh cần dùng) vào một ring trong linear memory.
 
 **Immediate mode**: `glBegin/glEnd` (mọi primitive), `glVertex*`, `glColor*`, `glNormal*`,
@@ -335,6 +336,7 @@ cũ được giữ khi gắn) hoặc **renderbuffer màu**; renderbuffer depth /
 | `GL_3DS_compressed_texture_native` | ETC1 / ETC1A4 và các định dạng không nén ở bố cục tile của PICA (`glCompressedTexImage2D`). |
 | `GL_3DS_lighting_luts` | `glLightLut3DS` (bảng spot / suy giảm tùy ý), `glMaterialLut3DS` (bảng specular tùy ý, toon). |
 | `GL_3DS_lighting_maps` | `glLightingBumpMap3DS(GL_NORMAL_MAP / GL_TANGENT_MAP_3DS / GL_NONE, unit, reconstructZ)`: bump mapping của fragment lighting; `glLightingShadow3DS(flags, unit)` + `glLightShadow3DS(light, on)`: bóng làm tối đèn (primary / secondary / alpha / invert); tham số texture `GL_TEXTURE_SHADOW_PERSPECTIVE_3DS`, `GL_TEXTURE_SHADOW_BIAS_3DS`. Unit bump / bóng được lấy mẫu kể cả khi không tầng combiner nào nêu tên (chỉ với combiner / program). |
+| `GL_EXT_map_buffer_range` (+ bit `GL_MAP_PERSISTENT_BIT_EXT`) | `glMapBufferRange` như GL ES 3.0: `GL_MAP_INVALIDATE_BUFFER_BIT` = cấp vùng nhớ mới nếu GPU còn đọc (orphaning, không copy), `GL_MAP_UNSYNCHRONIZED_BIT` = không copy-on-write (ứng dụng tự bảo đảm không ghi đè dữ liệu lệnh vẽ còn dùng — buffer streaming), mặc định = copy-on-write như `glBufferSubData`; `GL_MAP_PERSISTENT_BIT_EXT` cho phép vẽ khi buffer còn đang map. `glFlushMappedBufferRange` không cần làm gì (data cache được flush khi gửi frame). Dùng bởi TwoDS để ghi đỉnh thẳng vào VBO. |
 | `GL_OES_compressed_ETC1_RGB8_texture`, `GL_OES_element_index_uint`, `GL_OES_mapbuffer`, `GL_OES_texture_cube_map`, `GL_ARB_framebuffer_object` (một phần), `GL_ARB_depth_texture` / `GL_ARB_shadow` (unit 0) | như tên. |
 | Khác | ARB_multitexture, ARB_vertex_buffer_object, ARB_texture_env_combine / add / dot3 / crossbar, texture_mirrored_repeat, texture_border_clamp, EXT_blend_color / minmax / subtract / func_separate, EXT_stencil_wrap, EXT_stencil_two_side (dạng GL 2.0), SGIS_generate_mipmap, ARB_point_sprite. |
 
@@ -380,7 +382,7 @@ Mỗi thư mục trong `examples/` build ra một `.3dsx`; ảnh chụp từ Cit
 | `cube` | Khối lập phương có texture quay; toạ độ cửa sổ, viewport một phần, clear có scissor. |
 | `lit_fog` | Fragment lighting: đèn hướng / điểm / spot, specular, color material; sương mù LINEAR và EXP2. |
 | `immediate` | `glBegin/glEnd` gộp batch, blending, quad strip, alpha test, stencil, blend equation, logic op. |
-| `vbo` | VBO xen kẽ + IBO 16 bit, `glBufferSubData` / `glMapBuffer` mỗi frame, IBO 8 bit. |
+| `vbo` | VBO xen kẽ + IBO 16 bit, `glBufferSubData` / `glMapBufferRange` (orphaning) mỗi frame, IBO 8 bit, 8 khối lập phương ghi vào một buffer streaming map persistent + unsynchronized (hai buffer luân phiên theo frame). |
 | `rtt` | Render vào texture (FBO + depth renderbuffer). |
 | `shader` | Vertex shader picasso, combiner; point sprite bằng geometry shader. |
 | `stereo` | 3D lập thể với `gl3dsSelectEye` + `gl3dsStereoFrustumf`. |
