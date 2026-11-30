@@ -124,6 +124,9 @@ static void convertElement(const uint8_t* src, GLenum type, int comps, bool norm
     for (int c = 0; c < comps; c++) {
         float v;
         switch (type) {
+            case GL_UNSIGNED_BYTE: { uint8_t x = src[c]; v = normalize ? x / 255.0f : x; break; }
+            case GL_BYTE: { int8_t x = (int8_t)src[c]; v = normalize ? (x < -127 ? -1.0f : x / 127.0f) : x; break; }
+            case GL_SHORT: { int16_t x; memcpy(&x, src + 2 * c, 2); v = normalize ? (x < -32767 ? -1.0f : x / 32767.0f) : x; break; }
             case GL_UNSIGNED_SHORT: { uint16_t x; memcpy(&x, src + 2 * c, 2); v = normalize ? x / 65535.0f : x; break; }
             case GL_INT: { int32_t x; memcpy(&x, src + 4 * c, 4); v = normalize ? x / 2147483647.0f : (float)x; break; }
             case GL_UNSIGNED_INT: { uint32_t x; memcpy(&x, src + 4 * c, 4); v = normalize ? x / 4294967295.0f : (float)x; break; }
@@ -275,6 +278,14 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
             SrcArray& s = src[r];
             if (G.attribs[r].enabled) {
                 if (!resolveArray(G.attribs[r], s, G.attribs[r].normalized)) return;
+                // normalized integer attributes (glVertexAttribPointer normalized = GL_TRUE): the PICA
+                // loads integers as is, so they are converted to normalized floats while copying
+                if (G.attribs[r].normalized && s.fmt != pica::ATTR_NONE && s.fmt != pica::ATTR_FLOAT) {
+                    s.fmt = pica::ATTR_NONE;
+                    s.copy = true;
+                    s.dstFmt = pica::ATTR_FLOAT;
+                    s.dstStride = s.comps * 4;
+                }
             } else {
                 s.active = false;
                 memcpy(s.fixed, G.attribValue[r], 16);
