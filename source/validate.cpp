@@ -391,6 +391,19 @@ uint8_t g_usedUnits = 0;
 
 void invalidateTevCache() { g_lastTevValid = false; }
 
+extern "C" void C3Di_UpdateContext(void);
+static DVLE_s* g_outmapDirty = nullptr;  // output map to write before the next draw (applyTexcoord0W)
+void enableOnlyUsedTextureUnits(uint8_t used) {
+    C3Di_UpdateContext();  // the texture unit config citro3d writes comes first...
+    if (DVLE_s* d = g_outmapDirty) {  // texcoord0.w mapped / unmapped (applyTexcoord0W)
+        GPUCMD_AddIncrementalWrites(GPUREG_SH_OUTMAP_TOTAL, d->outmapData, 8);
+        GPUCMD_AddWrite(GPUREG_SH_OUTATTR_MODE, d->outmapMode);
+        GPUCMD_AddWrite(GPUREG_SH_OUTATTR_CLOCK, d->outmapClock);
+        g_outmapDirty = nullptr;
+    }
+    GPUCMD_AddMaskedWrite(GPUREG_TEXUNIT_CONFIG, 0x1, used & 7u);  // ...then byte 0 (unit enables) is overridden
+}
+
 static ColorMaterialMode colorMaterialMode() {
     if (!G.colorMaterial) return CM_NONE;
     switch (G.colorMaterialMode) {
@@ -520,6 +533,50 @@ static void applyTextures() {
     }
 }
 
+// texcoord0.w (the 3rd coordinate of cube maps, the reference depth of shadow maps) is mapped to a
+// shader output only while texture unit 0 samples such a texture: a vertex shader that outputs
+// texcoord0.w for a 2D or no texture hangs the PICA on hardware (Citra draws it). The output map
+// libctru computed for the DVLE (outmapData = SH_OUTMAP_TOTAL + O0..O6, outmapClock) is edited in
+// place and the program re-bound so citro3d writes it again. Returns true when it changed.
+static bool setTexcoord0W(DVLE_s* d, bool on) {
+    if (!d) return false;
+    for (u32 i = 0; i < d->outTableSize; i++) {
+        const DVLE_outEntry_s& e = d->outTableData[i];
+        if (e.type != RESULT_TEXCOORD0W) continue;
+        int comp = e.mask & 1 ? 0 : e.mask & 2 ? 1 : e.mask & 4 ? 2 : 3;
+        int slot = __builtin_popcount(d->outmapMask & ((1u << e.regID) - 1));  // output registers are packed
+        if (slot > 6) return false;
+        u32& word = d->outmapData[1 + slot];
+        u32 want = on ? 0x10u : 0x1Fu;
+        if (((word >> (8 * comp)) & 0xFF) == want) return false;
+        word = (word & ~(0xFFu << (8 * comp))) | (want << (8 * comp));
+        if (on) d->outmapClock |= 1u << 16;
+        else d->outmapClock &= ~(1u << 16);
+        return true;
+    }
+    return false;
+}
+
+// a program drawn with texcoord0.w unmapped (the fixed-function programs by default, the clear quad)
+void texcoord0WOff(shaderProgram_s* sp, bool bound) {
+    if (!sp || !sp->vertexShader) return;
+    bool changed = setTexcoord0W(sp->vertexShader->dvle, false);
+    if (sp->geometryShader) changed |= setTexcoord0W(sp->geometryShader->dvle, false);
+    // a program bound later gets the edited map from citro3d; the bound one is written before the next draw
+    if (changed && bound) g_outmapDirty = sp->geometryShader ? sp->geometryShader->dvle : sp->vertexShader->dvle;
+}
+
+static void applyTexcoord0W(bool user) {
+    shaderProgram_s* sp = user ? &G.program->prog : G.boundFF >= 0 ? &G.ff[G.boundFF].prog : nullptr;
+    if (!sp || !sp->vertexShader) return;
+    TextureObj* t = (g_usedUnits & 1) ? unitTexture(0) : nullptr;
+    bool need = t && (t->isCube || shadowSampling(t));
+    bool changed = setTexcoord0W(sp->vertexShader->dvle, need);
+    if (sp->geometryShader) changed |= setTexcoord0W(sp->geometryShader->dvle, need);
+    // re-binding the same program does not make citro3d write the output map again: the next draw writes it
+    if (changed) g_outmapDirty = sp->geometryShader ? sp->geometryShader->dvle : sp->vertexShader->dvle;
+}
+
 void validate() {
     ensureFrame();
     if (G.dirty & D_PROGRAM) bindProgram();
@@ -538,6 +595,7 @@ void validate() {
     if (user && (d & D_UNIFORMS)) uploadUserUniforms();
     if (d & (D_TEXENV | D_TEXTURES | D_LIGHTING | D_PROGRAM)) applyTexEnv();
     if (d & (D_TEXTURES | D_TEXENV | D_PROGRAM)) applyTextures();
+    if (d & (D_TEXTURES | D_TEXENV | D_LIGHTING | D_PROGRAM)) applyTexcoord0W(user);
     if (d & (D_LIGHTING | D_PROGRAM)) uploadLighting();
     if (d & (D_FOG | D_DEPTHMAP)) uploadFog();
     G.dirty = 0;

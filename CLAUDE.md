@@ -58,6 +58,27 @@ examples/<name>/      one .3dsx each (common.mk); tests/ host unit tests; tools/
 - Bisecting rendering bugs worked well with a scratch copy of an example + temporary `logf` of the
   state at draw time (read the `.png.err` log).
 
+## Real-hardware rules (found 2026-12-01 on an Old 3DS; Citra accepts every one of these violations)
+Each of these hung the PICA on hardware (first command list never completes: P3D IRQ missing, frame 2
+blocks in C3D_FrameBegin) while Citra drew normally. Checked with bring-up apps in the scratchpad.
+- **Vertex shader outputs**: every output register except o0 must be written by **exactly one
+  instruction with the full xyzw mask** — compute into temporaries, then `mov oN, rN`. Several partial
+  writes (`dp4 o2.x` / `dp4 o2.y` / `dp4 o2.w`) or unwritten components hang. ff_unlit / ff_lit and
+  ThreeDS lit_inst / lit_tbn follow it; the GLSL compiler (vs.cpp output stage) gathers each varying
+  group into one full move (missing components = 0). tests/test_glsl.cpp `checkOutputWrites` enforces it
+  on every compiled test shader. o0 written by 4 partial dp4 is fine (devkitPro examples do it).
+- **texcoord0.w** mapped in the output map (o2.w → texcoord0w, outattr clock bit 16) hangs unless unit 0
+  samples a cube / shadow map: validate.cpp `applyTexcoord0W` edits the DVLE outmap (libctru's
+  outmapData / outmapClock) per draw and writes SH_OUTMAP_* itself when the bound program is unchanged
+  (C3D_BindProgram of the same program does not re-configure); FF programs start with it unmapped.
+- **Vertex loaders**: each loader's components, padding codes included, must cover the whole stride
+  (core/vertex_loader.h); one loader per attribute without padding hangs.
+- (precaution, not isolated on its own) **Texture units** the draw does not sample are disabled right before every draw
+  (`enableOnlyUsedTextureUnits`: C3Di_UpdateContext, then byte 0 of TEXUNIT_CONFIG): citro3d 1.7 cannot
+  unbind units 1 / 2 (`C3D_TexBind(1, NULL)` dereferences NULL → data abort at 0xC).
+- (precaution) **Memory fills**: one buffer per fill (color, then depth) — libctru's GX queue completes a
+  color + depth fill on PSC0 alone; the hardware boot log never showed the second unit's PSC1.
+
 ## PICA / citro3d facts this code depends on (verified in Citra unless noted)
 - **Texture orientation**: the PICA samples v = 0 from the LAST stored row. GL images (row 0 = t = 0)
   are stored flipped (`uploadTiled`, `decodeTiledToRGBA8`, `etc1ToPica` flip rows; ETC1 blocks are

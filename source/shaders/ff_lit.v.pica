@@ -47,13 +47,22 @@
 
 	mul outclr, attrscale.xxxx, inclr
 
-	dp4 outtc0.x, texmtx0[0], intc0
-	dp4 outtc0.y, texmtx0[1], intc0
-	dp4 outtc0.w, texmtx0[2], intc0
-	dp4 outtc1.x, texmtx1[0], intc1
-	dp4 outtc1.y, texmtx1[1], intc1
-	dp4 outtc2.x, texmtx2[0], intc2
-	dp4 outtc2.y, texmtx2[1], intc2
+	; texture coordinates computed in temporaries, then ONE full write per output register: the PICA
+	; hangs on hardware when an output register is written by several partial instructions or keeps
+	; unwritten components (Citra draws it)
+	mov r7, zeros
+	dp4 r7.x, texmtx0[0], intc0
+	dp4 r7.y, texmtx0[1], intc0
+	dp4 r7.w, texmtx0[2], intc0
+	mov outtc0, r7
+	mov r8, zeros
+	dp4 r8.x, texmtx1[0], intc1
+	dp4 r8.y, texmtx1[1], intc1
+	mov outtc1, r8
+	mov r9, zeros
+	dp4 r9.x, texmtx2[0], intc2
+	dp4 r9.y, texmtx2[1], intc2
+	mov outtc2, r9
 
 	; eye-space normal, normalized
 	dp3 r14.x, nrm[0], innrm

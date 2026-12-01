@@ -7,6 +7,7 @@
 // attribute index equals the shader input register.
 #include "gl_internal.h"
 #include "core/prims.h"
+#include "core/vertex_loader.h"
 
 namespace gl3ds {
 
@@ -82,8 +83,10 @@ static void submitDrawOnce(const DrawSetup& s) {
             int id = AttrInfo_AddLoader(&ai, k, (GPU_FORMATS)a.fmt, a.comps);
             C3D_BufCfg& b = bi.buffers[bi.bufCount++];
             b.offset = a.pa - bi.base_paddr;
-            b.flags[0] = (u32)id;
-            b.flags[1] = ((u32)a.stride << 16) | (1u << 28);
+            const int elementBytes = a.fmt == GPU_FLOAT ? 4 : a.fmt == GPU_SHORT ? 2 : 1;
+            const auto config = vertexLoaderConfig(id, a.comps * elementBytes, a.stride);
+            b.flags[0] = config.low;
+            b.flags[1] = config.high;
         }
     }
     if (memcmp(&ai, &G.lastAttr, sizeof(ai)) != 0) {
@@ -108,6 +111,7 @@ static void submitDrawOnce(const DrawSetup& s) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, G.ff[G.boundFF].uScale, s.colorScale, 0.0f, 0.0f, 0.0f);
         G.lastColorScale = s.colorScale;
     }
+    enableOnlyUsedTextureUnits(g_usedUnits);
     if (s.indices) C3D_DrawElements(s.prim, s.count, s.indexType, s.indices);
     else C3D_DrawArrays(s.prim, 0, s.count);
     G.frameDraws++;
@@ -173,14 +177,14 @@ static bool resolveArray(const ArrayState& a, SrcArray& s, bool normalizeConvert
     s.normalize = normalizeConverted;
     int align = s.typeSize > 4 ? 4 : s.typeSize;
     s.copy = !a.buffer || s.fmt == pica::ATTR_NONE || s.stride > 255 || ((uintptr_t)s.base % align) != 0 ||
-             (s.stride % align) != 0;
+             (s.stride % align) != 0 || vertexLoaderPadding(s.comps * s.typeSize, s.stride) < 0;
     if (s.copy) {
         if (s.fmt == pica::ATTR_NONE) {
             s.dstFmt = pica::ATTR_FLOAT;
             s.dstStride = s.comps * 4;
         } else {
             s.dstFmt = s.fmt;
-            s.dstStride = (s.comps * s.typeSize + 3) & ~3;
+            s.dstStride = s.comps * s.typeSize;
         }
     }
     return true;

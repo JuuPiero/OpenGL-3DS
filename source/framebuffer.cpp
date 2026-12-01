@@ -188,6 +188,8 @@ static void clearWithQuad(bool color, bool depth, bool stencil) {
     BufInfo_Add(&bi, v, 16, 1, 0x0);
     C3D_SetBufInfo(&bi);
     G.lastBufValid = false;
+    texcoord0WOff(&G.ff[FF_UNLIT].prog, true);
+    enableOnlyUsedTextureUnits(0);  // the clear quad samples nothing
     C3D_DrawArrays(GPU_TRIANGLE_FAN, 0, 4);
     G.lastColorScale = 1.0f;
     // everything touched above comes back from the GL state on the next draw
@@ -234,9 +236,13 @@ void clearInternal(GLbitfield mask) {
     if (full && colorAll && dsOk) {
         checkCommandSpace(64);
         C3D_FrameSplit(0);  // queue the draws recorded so far before the fill
-        C3D_ClearBits bits = (C3D_ClearBits)((color ? C3D_CLEAR_COLOR : 0) | (depth ? C3D_CLEAR_DEPTH : 0));
-        C3D_FrameBufClear(fb, bits, colorFillValue(fb->colorFmt), depthFillValue(fb->depthFmt));
-        G.queueEntries += 2;
+        // one buffer per memory fill: a fill of color + depth runs on both PSC units, but libctru's GX queue
+        // completes the command on PSC0 alone — on hardware the next command list then never finished
+        // (black screen; Citra completes both units at once). Single fills always use unit 0 / PSC0.
+        bool depthFill = depth || stencil;
+        if (color) C3D_FrameBufClear(fb, C3D_CLEAR_COLOR, colorFillValue(fb->colorFmt), 0);
+        if (depthFill) C3D_FrameBufClear(fb, C3D_CLEAR_DEPTH, 0, depthFillValue(fb->depthFmt));
+        G.queueEntries += 1 + (color ? 1 : 0) + (depthFill ? 1 : 0);
         // the framebuffer is bound again (cache invalidated) before the next draw
         C3D_SetFrameBuf(fb);
         return;

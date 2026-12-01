@@ -39,6 +39,7 @@ void initFFPrograms() {
         p.uTgWeight = shaderInstanceGetUniformLocation(si, "tgWeight");
         p.uClip = shaderInstanceGetUniformLocation(si, "gl3ds_ClipFix");
         p.uViewSel = shaderInstanceGetUniformLocation(si, "viewsel");
+        texcoord0WOff(&p.prog, false);  // mapped again only while unit 0 samples a cube / shadow map (validate.cpp)
     }
 }
 

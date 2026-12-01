@@ -363,6 +363,43 @@ static uint8_t* compile(const char* vs, const char* fs, char** log, size_t* size
 
 // ============================================================================ vertex shader tests
 
+// PICA hardware rule (Citra does not enforce it): every output register but o0 is written by exactly
+// one instruction, with the full xyzw mask — several partial writes, or unwritten components, hang
+// the GPU on a real 3DS. Scans the program container's DVLB (straight-line, main .. end).
+static void checkOutputWrites(const uint8_t* c, size_t size, const char* name) {
+    size_t at = 0;
+    while (at + 4 <= size && memcmp(c + at, "DVLB", 4) != 0) at++;
+    CHECK(at + 4 <= size);
+    if (at + 4 > size) return;
+    const uint8_t* b = c + at;
+    auto u = [&](size_t o) { uint32_t v; memcpy(&v, b + o, 4); return v; };
+    uint32_t ndvle = u(4), dvlp = 8 + 4 * ndvle;
+    uint32_t codeOff = u(dvlp + 8), ncode = u(dvlp + 12), opOff = u(dvlp + 16);
+    for (uint32_t d = 0; d < ndvle; d++) {
+        uint32_t e = u(8 + 4 * d);
+        if (b[e + 6] & 1) continue;  // geometry shader
+        uint32_t main = u(e + 8), end = u(e + 12);
+        int writes[16] = {0};
+        uint8_t masks[16] = {0};
+        for (uint32_t i = main; i <= end && i < ncode; i++) {
+            uint32_t w = u(dvlp + codeOff + 4 * i), op = w >> 26;
+            if (op == 0x12 || (op >= 0x20 && op <= 0x2F)) continue;  // MOVA, flow control, CMP
+            bool mad = op >= 0x30;
+            uint32_t dst = mad ? (w >> 24) & 0x1F : (w >> 21) & 0x1F;
+            if (dst >= 0x10) continue;
+            uint32_t desc = u(dvlp + opOff + 8 * (mad ? (w & 0x1F) : (w & 0x7F)));
+            writes[dst]++;
+            masks[dst] = (uint8_t)(desc & 0xF);
+        }
+        for (int r = 1; r < 16; r++) {
+            if (!writes[r]) continue;
+            bool ok = writes[r] == 1 && masks[r] == 0xF;
+            if (!ok) std::printf("  %s: o%d written %d time(s), last mask 0x%x\n", name, r, writes[r], masks[r]);
+            CHECK(ok);
+        }
+    }
+}
+
 static int g_vsCases = 0;
 // Compares gl_Position (through the clip fix) and the routed varyings.
 static void checkVS(const char* vs, const char* name, float range = 2.0f, float lo = -1.0f, float tol = 2e-3f);
@@ -374,6 +411,7 @@ static void checkVS(const char* vs, const char* name, float range, float lo, flo
     CHECK(ctr != nullptr);
     if (!ctr) { std::printf("  in %s\n", name); free(log); return; }
     g_vsCases++;
+    checkOutputWrites(ctr, size, name);
     int bad = 0;
     for (int salt = 1; salt <= 20; salt++) {
         Ref r;

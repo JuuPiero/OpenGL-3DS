@@ -5,9 +5,36 @@
 #include "core/luts.h"
 #include "core/prims.h"
 #include "core/pica.h"
+#include "core/vertex_loader.h"
 
 using namespace gl3ds;
 using namespace gl3ds::pica;
+
+TEST(vertex_loader_accounts_for_interleaved_stride) {
+    // TwoDS: 8 bytes of position, 8 UV, 4 color in a 20-byte vertex.
+    auto position = vertexLoaderConfig(0, 8, 20);
+    CHECK_EQ(position.low, 0xE0u);
+    CHECK_EQ(position.high, 0x20140000u);
+    auto uv = vertexLoaderConfig(3, 8, 20);
+    CHECK_EQ(uv.low, 0xE3u);
+    CHECK_EQ(uv.high, position.high);
+    auto color = vertexLoaderConfig(1, 4, 20);
+    CHECK_EQ(color.low, 0xF1u);
+    CHECK_EQ(color.high, position.high);
+}
+
+TEST(vertex_loader_handles_packed_and_unrepresentable_strides) {
+    auto rgb = vertexLoaderConfig(1, 3, 3);
+    CHECK_EQ(rgb.low, 1u);
+    CHECK_EQ(rgb.high, 0x10030000u);
+    CHECK_EQ(vertexLoaderPadding(3, 8), 4);
+    CHECK_EQ(vertexLoaderPadding(3, 4), -1);
+    CHECK_EQ(vertexLoaderPadding(8, 6), -1);
+    CHECK_EQ(vertexLoaderPadding(4, 184), -1);
+    auto padded = vertexLoaderConfig(2, 4, 180);
+    CHECK_EQ(padded.low, 0xFFFFFFF2u);
+    CHECK_EQ(padded.high, 0xC0B4FFFFu);
+}
 
 static int src(uint16_t triple, int i) { return (triple >> (4 * i)) & 0xF; }
 

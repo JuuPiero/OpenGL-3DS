@@ -497,6 +497,13 @@ void* linearAllocTracked(size_t size);
 
 // state upload (validate.cpp)
 void validate();
+// Right before a C3D_Draw*: citro3d's pending state is written, then only the texture units in `used` stay
+// enabled. Opengl3DS binds a dummy texture to unused units (citro3d 1.7 cannot unbind units 1 / 2), and an enabled
+// unit the draw does not sample hangs the PICA on hardware (Citra draws it).
+void enableOnlyUsedTextureUnits(uint8_t used);
+extern uint8_t g_usedUnits;
+// unmaps texcoord0.w from a program's output map (a VS output of texcoord0.w for a 2D / no texture hangs the PICA)
+void texcoord0WOff(shaderProgram_s* sp, bool bound);  // bound: sp is the program citro3d has bound now  // texture units the current draw samples (validate.cpp)
 void validateClear();
 void applyFramebuffer();
 void uploadFFMatrices();

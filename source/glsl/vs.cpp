@@ -1152,32 +1152,19 @@ void compileVertex(Arena& A, Strings& S, Diag& D, Shader* vs, const VaryingRoute
         // fill unused slots of the color with 1 (alpha) / 0
         if (gi == 1) for (int s = 0; s < 4; s++) if (!has[gi][s]) { grp[gi][s] = g->k(s == 3 ? 1.0f : 0.0f); has[gi][s] = true; }
         if (gi == 5) for (int s = 0; s < 4; s++) if (!has[gi][s]) { grp[gi][s] = g->k(0); has[gi][s] = true; }
-        uint8_t mask = 0;
-        for (int s = 0; s < 4; s++) if (has[gi][s]) mask |= (uint8_t)(1u << s);
-        // masked moves grouped by source
-        bool done[4] = {false, false, false, false};
-        for (int s = 0; s < 4; s++) {
-            if (!(mask & (1u << s)) || done[s]) continue;
-            Val v[4];
-            uint8_t m = 0;
-            for (int q = 0; q < 4; q++) {
-                if (!(mask & (1u << q)) || done[q]) continue;
-                const Val& a = grp[gi][q];
-                const Val& b = grp[gi][s];
-                bool sameSrc = a.kind == b.kind && (a.kind == VK_CONST || (a.reg == b.reg && a.neg == b.neg));
-                if (!sameSrc) continue;
-                done[q] = true;
-                m |= (uint8_t)(1u << q);
-            }
-            for (int q = 0; q < 4; q++) v[q] = grp[gi][s];
-            for (int q = 0; q < 4; q++) if (m & (1u << q)) v[q] = grp[gi][q];
-            Opnd o = g->opnd(v, 4);
-            g->emitRaw(OP_MOV, DST_OUT + oreg, m, 1, &o, 0);
+        // one full write per output register: the PICA hangs on hardware when an output register is written
+        // by several partial moves or keeps unwritten components (Citra accepts both). Components the shader
+        // does not produce are 0; texcoord0.w stays declared only when the shader writes it.
+        const bool writesTc0w = gi == 2 && has[2][3];
+        for (int s = 0; s < 4; s++) if (!has[gi][s]) { grp[gi][s] = g->k(0); has[gi][s] = true; }
+        {
+            Opnd o = g->opnd(grp[gi], 4);  // a single source as is, mixed sources gathered into a fresh register
+            g->emitRaw(OP_MOV, DST_OUT + oreg, 0xF, 1, &o, 0);
         }
         if (gi == 2) {
             ShbinOutput e = {3 /*TEXCOORD0*/, (uint16_t)oreg, 0x3};
             outTab.push(A, e);
-            if (has[2][3]) { ShbinOutput w = {4 /*TEXCOORD0W*/, (uint16_t)oreg, 0x8}; outTab.push(A, w); }
+            if (writesTc0w) { ShbinOutput w = {4 /*TEXCOORD0W*/, (uint16_t)oreg, 0x8}; outTab.push(A, w); }
         } else {
             uint8_t om = gi == 6 ? 0x7 : (gi == 3 || gi == 4) ? 0x3 : 0xF;
             ShbinOutput e = {gtype[gi], (uint16_t)oreg, om};
