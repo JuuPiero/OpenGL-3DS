@@ -73,7 +73,6 @@ struct TextureObj {
     GLuint name = 0;
     GLenum target = 0;          // GL_TEXTURE_2D once bound
     C3D_Tex tex;                // tex.data == nullptr while no storage
-    bool vram = false;
     int levels = 0;             // allocated mip levels beyond level 0 (C3D maxLevel)
     int glWidth = 0, glHeight = 0;  // GL level-0 size (before padding to 8)
     int repX = 1, repY = 1;     // replication factor of images smaller than 8x8
@@ -87,20 +86,22 @@ struct TextureObj {
     float border[4] = {0, 0, 0, 0};
     float lodBias = 0.0f;
     int maxLevelParam = 1000;
-    bool generateMipmap = false;
     uint32_t useStamp = 0;
     int fboRefs = 0;
     // cube maps (PICA texture unit 0 only): six faces, tex.cube points at cubeData
-    bool isCube = false;
     C3D_TexCube cubeData;
-    uint8_t facesDefined = 0;
     // GL_TEXTURE_MIN_LOD / MAX_LOD (integer levels on the PICA)
     float minLod = -1000.0f, maxLod = 1000.0f;
     // depth textures / shadow comparison
     GLenum compareMode = GL_NONE, compareFunc = GL_LEQUAL;
+    float shadowBias = 0.0f;        // GL_TEXTURE_SHADOW_BIAS_3DS
+    // (the 1-byte fields last, together: no padding)
+    bool vram = false;
+    bool generateMipmap = false;
+    bool isCube = false;
+    uint8_t facesDefined = 0;
     bool depthTex = false;
     bool shadowPerspective = false; // GL_TEXTURE_SHADOW_PERSPECTIVE_3DS
-    float shadowBias = 0.0f;        // GL_TEXTURE_SHADOW_BIAS_3DS
     bool npot = false;              // stored resampled to a power of two
 };
 
@@ -110,15 +111,16 @@ struct ShaderObj {
     uint32_t* code = nullptr;   // persistent copy of the shbin (DVLB points into it)
     DVLB_s* dvlb = nullptr;
     int entry = 0;
-    bool compiled = false;
-    bool deletePending = false;
     int refs = 0;
     const char* log = "";
-    bool logOwned = false;      // log is malloc'd
     char* source = nullptr;     // glShaderSource (malloc'd, NUL-terminated)
     uint32_t sourceLen = 0;
     uint8_t* ctr = nullptr;     // GL_SHADER_BINARY_GLSL_PICA_3DS program container (malloc'd)
     uint32_t ctrSize = 0;
+    // (the 1-byte fields last, together: no padding)
+    bool compiled = false;
+    bool deletePending = false;
+    bool logOwned = false;      // log is malloc'd
 };
 
 struct ProgramObj {
