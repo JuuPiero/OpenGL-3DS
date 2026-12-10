@@ -26,11 +26,12 @@ static void procInitDefaults() {
 void applyProcTex(bool active) {
     ProcTexState& p = G.procTex;
     if (!active) {
-        if (p.bound) { C3D_ProcTexBind(0, nullptr); p.bound = false; }
+        if (p.bound) { C3D_ProcTexBind(0, nullptr); p.bound = false; g_texUnitsPending = true; }
         return;
     }
     procInitDefaults();
     if (!p.bound || p.dirty) {
+        g_texUnitsPending = true;
         C3D_ProcTexBind(p.coord, &p.pt);
         C3D_ProcTexLutBind(GPU_LUT_NOISE, &p.lut[0]);
         C3D_ProcTexLutBind(GPU_LUT_RGBMAP, &p.lut[1]);

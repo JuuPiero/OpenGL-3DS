@@ -479,12 +479,14 @@ void drawWithEyeSpace(GLenum mode, int count) {
     G.expanding = true;
     Mat4 saved = G.mvStack[G.mvDepth];
     G.mvStack[G.mvDepth] = Mat4::identity();
+    G.matrixVersion[0]++;
     G.dirty |= D_MATRICES;
     bool slope = G.polygonOffsetFill && G.polyFactor != 0;
     if (slope) { G.cpuSlopeOffset = true; G.dirty |= D_DEPTHMAP; }
     run(mode, count);
     flushBatch();
     G.mvStack[G.mvDepth] = saved;
+    G.matrixVersion[0]++;
     G.dirty |= D_MATRICES;
     if (slope) { G.cpuSlopeOffset = false; G.dirty |= D_DEPTHMAP; }
     G.expanding = false;

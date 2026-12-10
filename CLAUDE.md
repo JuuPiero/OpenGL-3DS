@@ -298,3 +298,28 @@ blocks in C3D_FrameBegin) while Citra drew normally. Checked with bring-up apps 
 - `gl3dsInitEx` after `gl3dsExit` rebuilds `G` (placement new): an app switching libraries (TwoDS <-> ThreeDS) otherwise
   kept caches (light LUT versions, TEV / attribute / uniform caches) that skipped uploads the new GPU state needed.
   GL objects of the old context are dropped (gl3dsExit never freed them): delete them before exiting.
+
+## Per-draw CPU cost (2026-12-10, PiaEngine 1000 lit cubes without instancing: 103 -> 73 ms in Citra)
+Measured with temporary `svcGetSystemTick` scopes (Citra counts instructions; each scope costs ~1 us of its own,
+so trust only totals without them). What a draw no longer pays, and the invariant each saving relies on:
+- **FF uniforms** (`uploadFFMatrices`): only what changed since the last upload to the bound FF program —
+  usually the modelview (mv / normal matrix; mvp for the unlit / texgen programs). `G.matrixVersion[5]`
+  (modelview, projection, texture 0..2) is bumped by `matrixChanged()`; **code writing a stack top directly
+  must bump it** (expand.cpp does). `G.ffUniformsValid` is cleared by every program bind and by any other
+  writer of FF uniform registers (the clear quad): registers are shared by all programs, citro3d keeps
+  the last values in `C3D_FVUnif` and re-uploads them after a bind. Texgen planes are compared by value.
+- **One `C3Di_UpdateContext` per draw**: `enableOnlyUsedTextureUnits` runs it before its TEXUNIT_CONFIG
+  override only when citro3d may write that register in its next update (`g_texUnitsPending`: set by
+  `applyTextures`, `applyProcTex` binds and each frame start — an APT restore re-dirties citro3d's texture
+  state between frames) or an output map is pending; otherwise `C3D_DrawElements`' own update writes
+  nothing there. **A new citro3d call that sets C3DiF_TexAll / TexStatus (C3D_TexBind, C3D_TexShadowParams,
+  C3D_ProcTexBind...) must set `g_texUnitsPending`**, or unused units get enabled (real-hardware rule).
+- **`source/c3d_uniforms.c` replaces citro3d's uniforms.o** (same symbols, zlib notice): C3D_UpdateUniforms
+  skips clean groups of 4 dirty flags with one word load (the original scanned 2 x 96 bytes per draw); the
+  GPU commands are identical. It defines every symbol of citro3d 1.7's uniforms.o, so the archive member is
+  never pulled (libopengl3ds before libcitro3d on the link line); a citro3d whose uniforms.o gains symbols
+  fails to link — then update the copy from citro3d's source/uniforms.c.
+- `FRAGOP_CLIP` off is written once per frame (`g_clipOffWritten`, reset at frame start like the above).
+- Attribute setup: `SrcArray` has no default member initializers (only the registers a draw uses are filled);
+  alignment checks use masks (`%` by a variable = a library division call on the ARM11); BufInfo compares
+  only the used entries.

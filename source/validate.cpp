@@ -122,12 +122,20 @@ static uint32_t f24(float f) {
     if (exp >= 0x7F) return (sign << 23) | (0x7Fu << 16);
     return (sign << 23) | ((uint32_t)exp << 16) | (mant >> 7);
 }
+// FRAGOP_CLIP last written off (the common case: every draw dirties the matrices); cleared at each
+// frame start, since an APT restore before it may leave the GPU registers in any state
+bool g_clipOffWritten = false;
 static void applyClipPlane() {
     int k = -1;
     bool user = G.program && G.program->linked;
     if (!user)
         for (int i = 0; i < 6 && k < 0; i++) if (G.clipPlaneEnabled[i]) k = i;
-    if (k < 0) { GPUCMD_AddWrite(GPUREG_FRAGOP_CLIP, 0); return; }
+    if (k < 0) {
+        if (!g_clipOffWritten) GPUCMD_AddWrite(GPUREG_FRAGOP_CLIP, 0);
+        g_clipOffWritten = true;
+        return;
+    }
+    g_clipOffWritten = false;
     // eye-space plane -> PICA clip space: p_clip = p_eye * inverse(fix * projection)
     Mat4 proj, inv;
     mat4Mul(proj, picaClipFix(G.curRotated), G.projStack[G.projDepth]);
@@ -168,69 +176,99 @@ static void writeMatRows(int reg, const Mat4& m, int rows) {
 void uploadFFMatrices() {
     if (G.boundFF < 0) return;
     const FFProgram& p = G.ff[G.boundFF];
+    Context::FFUploaded& c = G.ffUp;
+    // only what changed since the last upload to this program: between two draws usually just the
+    // modelview (mvp / mv / normal matrix); the projection, texture matrices and texgen planes stay
+    const bool all = !G.ffUniformsValid;
+    G.ffUniformsValid = true;
     const Mat4& mv = G.mvStack[G.mvDepth];
-    Mat4 proj;
-    if (p.glsl) proj = G.projStack[G.projDepth];   // the GLSL-built variant applies the clip fix itself
-    else mat4Mul(proj, picaClipFix(G.curRotated), G.projStack[G.projDepth]);
-    if (p.uViewSel >= 0) {
+    const Mat4& projIn = G.projStack[G.projDepth];
+    const bool projChanged = all || c.rotated != G.curRotated || c.projVer != G.matrixVersion[1];
+    if (projChanged) {
+        c.projVer = G.matrixVersion[1];
+        c.rotated = G.curRotated;
+        if (p.glsl) c.proj = projIn;   // the GLSL-built variant applies the clip fix itself
+        else mat4Mul(c.proj, picaClipFix(G.curRotated), projIn);
+    }
+    const bool mvChanged = all || c.mvVer != G.matrixVersion[0];
+    c.mvVer = G.matrixVersion[0];
+    if (p.uViewSel >= 0 && (all || c.localViewer != G.lightModelLocalViewer)) {
+        c.localViewer = G.lightModelLocalViewer;
         if (G.lightModelLocalViewer) C3D_FVUnifSet(GPU_VERTEX_SHADER, p.uViewSel, -1.0f, 0.0f, 0.0f, 0.0f);
         else C3D_FVUnifSet(GPU_VERTEX_SHADER, p.uViewSel, 0.0f, 0.0f, 0.0f, 1.0f);
     }
-    if (p.uClip >= 0) {
-        C3D_FVec* c = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uClip, 1);
-        if (G.curRotated) { c->x = 0; c->y = 0; c->z = 1; c->w = -1; }
-        else { c->x = 1; c->y = 1; c->z = 0; c->w = 0; }
+    if (p.uClip >= 0 && projChanged) {
+        C3D_FVec* cl = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uClip, 1);
+        if (G.curRotated) { cl->x = 0; cl->y = 0; cl->z = 1; cl->w = -1; }
+        else { cl->x = 1; cl->y = 1; cl->z = 0; cl->w = 0; }
     }
     if (p.uTgPlane >= 0 && p.uTgWeight >= 0) {
-        C3D_FVec* pl = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uTgPlane, 24);
-        C3D_FVec* wt = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uTgWeight, 18);
-        for (int u = 0; u < 3; u++) {
+        bool same = !all;
+        for (int u = 0; u < 3 && same; u++) {
             const Context::TexGen& tg = G.texGen[u];
-            for (int c = 0; c < 4; c++) {
-                C3D_FVec& o = pl[8 * u + c];
-                C3D_FVec& e = pl[8 * u + 4 + c];
-                o.x = tg.objPlane[c][0]; o.y = tg.objPlane[c][1]; o.z = tg.objPlane[c][2]; o.w = tg.objPlane[c][3];
-                e.x = tg.eyePlane[c][0]; e.y = tg.eyePlane[c][1]; e.z = tg.eyePlane[c][2]; e.w = tg.eyePlane[c][3];
-            }
-            // weights: lane c of source k is 1 when coordinate c comes from source k
-            float w[6][4];
-            memset(w, 0, sizeof(w));
-            for (int c = 0; c < 4; c++) {
-                int src = 0;
-                if (tg.enabled[c]) {
-                    switch (tg.mode[c]) {
-                        case GL_OBJECT_LINEAR: src = 1; break;
-                        case GL_EYE_LINEAR: src = 2; break;
-                        case GL_SPHERE_MAP: src = 3; break;
-                        case GL_REFLECTION_MAP: src = 4; break;
-                        case GL_NORMAL_MAP: src = 5; break;
-                    }
+            same = memcmp(c.tgEnabled[u], tg.enabled, sizeof(tg.enabled)) == 0 && memcmp(c.tgMode[u], tg.mode, sizeof(tg.mode)) == 0 &&
+                   memcmp(c.tgPlane[u][0], tg.objPlane, sizeof(tg.objPlane)) == 0 && memcmp(c.tgPlane[u][1], tg.eyePlane, sizeof(tg.eyePlane)) == 0;
+        }
+        if (!same) {
+            C3D_FVec* pl = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uTgPlane, 24);
+            C3D_FVec* wt = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uTgWeight, 18);
+            for (int u = 0; u < 3; u++) {
+                const Context::TexGen& tg = G.texGen[u];
+                memcpy(c.tgEnabled[u], tg.enabled, sizeof(tg.enabled));
+                memcpy(c.tgMode[u], tg.mode, sizeof(tg.mode));
+                memcpy(c.tgPlane[u][0], tg.objPlane, sizeof(tg.objPlane));
+                memcpy(c.tgPlane[u][1], tg.eyePlane, sizeof(tg.eyePlane));
+                for (int k = 0; k < 4; k++) {
+                    C3D_FVec& o = pl[8 * u + k];
+                    C3D_FVec& e = pl[8 * u + 4 + k];
+                    o.x = tg.objPlane[k][0]; o.y = tg.objPlane[k][1]; o.z = tg.objPlane[k][2]; o.w = tg.objPlane[k][3];
+                    e.x = tg.eyePlane[k][0]; e.y = tg.eyePlane[k][1]; e.z = tg.eyePlane[k][2]; e.w = tg.eyePlane[k][3];
                 }
-                w[src][c] = 1.0f;
-            }
-            for (int k = 0; k < 6; k++) {
-                C3D_FVec& d = wt[6 * u + k];
-                d.x = w[k][0]; d.y = w[k][1]; d.z = w[k][2]; d.w = w[k][3];
+                // weights: lane k of source s is 1 when coordinate k comes from source s
+                float w[6][4];
+                memset(w, 0, sizeof(w));
+                for (int k = 0; k < 4; k++) {
+                    int src = 0;
+                    if (tg.enabled[k]) {
+                        switch (tg.mode[k]) {
+                            case GL_OBJECT_LINEAR: src = 1; break;
+                            case GL_EYE_LINEAR: src = 2; break;
+                            case GL_SPHERE_MAP: src = 3; break;
+                            case GL_REFLECTION_MAP: src = 4; break;
+                            case GL_NORMAL_MAP: src = 5; break;
+                        }
+                    }
+                    w[src][k] = 1.0f;
+                }
+                for (int s = 0; s < 6; s++) {
+                    C3D_FVec& d = wt[6 * u + s];
+                    d.x = w[s][0]; d.y = w[s][1]; d.z = w[s][2]; d.w = w[s][3];
+                }
             }
         }
     }
-    if (p.uMvp >= 0) {
+    if (p.uMvp >= 0 && (projChanged || mvChanged)) {
         Mat4 mvp;
-        mat4Mul(mvp, proj, mv);
+        mat4Mul(mvp, c.proj, mv);
         writeMatRows(p.uMvp, mvp, 4);
     }
-    if (p.uProj >= 0) writeMatRows(p.uProj, proj, 4);
-    if (p.uMv >= 0) writeMatRows(p.uMv, mv, 4);
-    if (p.uNrm >= 0) {
+    if (p.uProj >= 0 && projChanged) writeMatRows(p.uProj, c.proj, 4);
+    if (p.uMv >= 0 && mvChanged) writeMatRows(p.uMv, mv, 4);
+    if (p.uNrm >= 0 && mvChanged) {
         float rows[3][4];
         mat4NormalMatrix(mv, rows);
-        C3D_FVec* v = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uNrm, 3);
+        C3D_FVec* nv = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uNrm, 3);
         for (int r = 0; r < 3; r++) {
-            v[r].x = rows[r][0]; v[r].y = rows[r][1]; v[r].z = rows[r][2]; v[r].w = 0.0f;
+            nv[r].x = rows[r][0]; nv[r].y = rows[r][1]; nv[r].z = rows[r][2]; nv[r].w = 0.0f;
         }
     }
-    for (int u = 0; u < 3; u++)
-        if (p.uTex[u] >= 0) writeMatRows(p.uTex[u], G.texStack[u][G.texDepth[u]], p.glsl ? 4 : u == 0 ? 3 : 2);  // unit 0: s, t, r (cube maps)
+    for (int u = 0; u < 3; u++) {
+        if (p.uTex[u] < 0) continue;
+        const Mat4& t = G.texStack[u][G.texDepth[u]];
+        if (!all && c.texVer[u] == G.matrixVersion[2 + u]) continue;
+        c.texVer[u] = G.matrixVersion[2 + u];
+        writeMatRows(p.uTex[u], t, p.glsl ? 4 : u == 0 ? 3 : 2);  // unit 0: s, t, r (cube maps)
+    }
 }
 
 static void bindProgram() {
@@ -240,6 +278,7 @@ static void bindProgram() {
             C3D_BindProgram(&G.program->prog);
             G.boundUser = G.program;
             G.boundFF = -1;
+            G.ffUniformsValid = false;
             for (int s = 0; s < 2; s++) {
                 memset(G.program->fvDirty[s], 0xFF, sizeof(G.program->fvDirty[s]));
                 G.program->ivDirty[s] = 0xF;
@@ -253,6 +292,7 @@ static void bindProgram() {
             C3D_BindProgram(&G.ff[v].prog);
             G.boundFF = v;
             G.boundUser = nullptr;
+            G.ffUniformsValid = false;
             G.lastColorScale = -1.0f;
             G.dirty |= D_MATRICES | D_DEPTHMAP;
         }
@@ -393,8 +433,16 @@ void invalidateTevCache() { g_lastTevValid = false; }
 
 extern "C" void C3Di_UpdateContext(void);
 static DVLE_s* g_outmapDirty = nullptr;  // output map to write before the next draw (applyTexcoord0W)
+// citro3d writes TEXUNIT_CONFIG (every bound unit enabled) in C3Di_UpdateContext only after a texture /
+// shadow / procedural texture bind (C3DiF_TexAll / TexStatus) or an APT restore (followed by a new frame):
+// set by applyTextures, applyProcTex and each frame start. Otherwise the draw's own update writes nothing
+// there and the separate update before the override (a full pass over citro3d's state) is skipped.
+bool g_texUnitsPending = true;
 void enableOnlyUsedTextureUnits(uint8_t used) {
-    C3Di_UpdateContext();  // the texture unit config citro3d writes comes first...
+    if (g_texUnitsPending || g_outmapDirty) {
+        C3Di_UpdateContext();  // the texture unit config citro3d writes comes first...
+        g_texUnitsPending = false;
+    }
     if (DVLE_s* d = g_outmapDirty) {  // texcoord0.w mapped / unmapped (applyTexcoord0W)
         GPUCMD_AddIncrementalWrites(GPUREG_SH_OUTMAP_TOTAL, d->outmapData, 8);
         GPUCMD_AddWrite(GPUREG_SH_OUTATTR_MODE, d->outmapMode);
@@ -516,6 +564,7 @@ static bool shadowSampling(const TextureObj* t) {
 }
 
 static void applyTextures() {
+    g_texUnitsPending = true;
     for (int u = 0; u < 3; u++) {
         if (g_usedUnits & (1 << u)) {
             TextureObj* t = unitTexture(u);

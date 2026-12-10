@@ -139,6 +139,8 @@ void ensureFrame() {
         G.ringUsed = 0;
         G.queueEntries = 0;
         G.dirty |= D_FRAMEBUFFER;
+        g_texUnitsPending = true;  // an APT restore before this frame re-dirtied citro3d's texture state
+        g_clipOffWritten = false;
     }
     if (G.dirty & D_FRAMEBUFFER) applyFramebuffer();
 }

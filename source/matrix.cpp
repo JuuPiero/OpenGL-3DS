@@ -16,6 +16,7 @@ void matrixChanged() {
     // the projection also drives the depth map (W-buffer) and the fog table
     uint32_t bits = D_MATRICES;
     if (G.matrixMode == GL_PROJECTION) bits |= D_DEPTHMAP | D_FOG;
+    G.matrixVersion[G.matrixMode == GL_PROJECTION ? 1 : G.matrixMode == GL_TEXTURE ? 2 + G.activeTexture : 0]++;
     markDirty(bits);
 }
 

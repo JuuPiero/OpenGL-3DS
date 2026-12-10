@@ -94,7 +94,9 @@ static void submitDrawOnce(const DrawSetup& s) {
         G.lastAttr = ai;
         memset(G.lastFixedSig, 0xFF, sizeof(G.lastFixedSig));
     }
-    if (!G.lastBufValid || memcmp(&bi, &G.lastBuf, sizeof(bi)) != 0) {
+    // the entries past bufCount are zero in both (BufInfo_Init): compare the used ones only
+    if (!G.lastBufValid || bi.bufCount != G.lastBuf.bufCount || bi.base_paddr != G.lastBuf.base_paddr ||
+        memcmp(bi.buffers, G.lastBuf.buffers, sizeof(C3D_BufCfg) * (size_t)bi.bufCount) != 0) {
         C3D_SetBufInfo(&bi);
         G.lastBuf = bi;
         G.lastBufValid = true;
@@ -142,20 +144,22 @@ static void convertElement(const uint8_t* src, GLenum type, int comps, bool norm
     }
 }
 
+// No default member initializers: drawInternal fills only the registers a draw uses (resolveArray
+// for arrays, active = false + fixed for constant values) and reads the other fields only behind them.
 struct SrcArray {
-    bool active = false;       // a loader (array) rather than a fixed value
-    const uint8_t* base = nullptr;  // CPU address of element 0
-    int stride = 0, comps = 0, typeSize = 0;
-    GLenum type = GL_FLOAT;
-    int fmt = pica::ATTR_FLOAT;
-    bool copy = false;
-    bool normalize = false;
-    BufferObj* buffer = nullptr;
-    float fixed[4] = {0, 0, 0, 1};
+    bool active;               // a loader (array) rather than a fixed value
+    const uint8_t* base;       // CPU address of element 0
+    int stride, comps, typeSize;
+    GLenum type;
+    int fmt;
+    bool copy;
+    bool normalize;
+    BufferObj* buffer;
+    float fixed[4];
     // copy destination
-    uint8_t* dst = nullptr;
-    int dstStride = 0;
-    int dstFmt = pica::ATTR_FLOAT;
+    uint8_t* dst;
+    int dstStride;
+    int dstFmt;
 };
 
 static bool resolveArray(const ArrayState& a, SrcArray& s, bool normalizeConverted) {
@@ -175,9 +179,9 @@ static bool resolveArray(const ArrayState& a, SrcArray& s, bool normalizeConvert
     }
     s.fmt = mapAttribType(a.type);
     s.normalize = normalizeConverted;
-    int align = s.typeSize > 4 ? 4 : s.typeSize;
-    s.copy = !a.buffer || s.fmt == pica::ATTR_NONE || s.stride > 255 || ((uintptr_t)s.base % align) != 0 ||
-             (s.stride % align) != 0 || vertexLoaderPadding(s.comps * s.typeSize, s.stride) < 0;
+    const unsigned alignMask = (s.typeSize > 4 ? 4u : (unsigned)s.typeSize) - 1u;  // 1, 2, 4: no division (no hardware divide)
+    s.copy = !a.buffer || s.fmt == pica::ATTR_NONE || s.stride > 255 || ((uintptr_t)s.base & alignMask) != 0 ||
+             ((unsigned)s.stride & alignMask) != 0 || vertexLoaderPadding(s.comps * s.typeSize, s.stride) < 0;
     if (s.copy) {
         if (s.fmt == pica::ATTR_NONE) {
             s.dstFmt = pica::ATTR_FLOAT;
@@ -264,6 +268,7 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
                 if (!resolveArray(G.arrays[r], s, norm)) return;
             } else {
                 s.active = false;
+                s.copy = false;
                 if (r == ATTR_COLOR) memcpy(s.fixed, G.curColor, 16);
                 else if (r == ATTR_NORMAL) { memcpy(s.fixed, G.curNormal, 12); s.fixed[3] = 0.0f; }
                 else if (r >= ATTR_TC0) memcpy(s.fixed, G.curTexCoord[r - ATTR_TC0], 16);
@@ -292,6 +297,7 @@ void drawInternal(GLenum mode, GLint first, GLsizei count, GLenum itype, const v
                 }
             } else {
                 s.active = false;
+                s.copy = false;
                 memcpy(s.fixed, G.attribValue[r], 16);
             }
         }

@@ -472,6 +472,21 @@ struct Context {
     uint32_t lastFixedSig[12];
     float lastFixed[12][4];
     float lastColorScale = -1.0f;
+    // What uploadFFMatrices last wrote into the bound FF program's uniform registers (citro3d's
+    // C3D_FVUnif keeps the values; an unchanged write would still be uploaded by C3Di_UpdateContext).
+    // Registers are shared by every program: any bind or other writer clears ffUniformsValid.
+    struct FFUploaded {
+        Mat4 proj;                          // projection with the clip fix
+        uint32_t mvVer, projVer, texVer[3]; // matrixVersion values uploaded
+        float tgPlane[3][2][4][4];
+        GLenum tgMode[3][4];
+        bool tgEnabled[3][4];
+        bool rotated, localViewer;
+    } ffUp;
+    // bumped by every change of a stack's top matrix (matrixChanged / direct writes): 0 modelview,
+    // 1 projection, 2 + unit texture
+    uint32_t matrixVersion[5] = {1, 1, 1, 1, 1};
+    bool ffUniformsValid = false;
     bool wBufferActive = false;
     bool frameSawW = false, frameSawZ = false, mixedDepth = false;   // automatic Z-buffer (validate.cpp)
     bool listCompiling = false, listExecute = false;                 // display lists (dlist.cpp)
@@ -503,6 +518,8 @@ void validate();
 // enabled. Opengl3DS binds a dummy texture to unused units (citro3d 1.7 cannot unbind units 1 / 2), and an enabled
 // unit the draw does not sample hangs the PICA on hardware (Citra draws it).
 void enableOnlyUsedTextureUnits(uint8_t used);
+extern bool g_texUnitsPending;
+extern bool g_clipOffWritten;   // validate.cpp applyClipPlane  // citro3d will write TEXUNIT_CONFIG in its next update (see enableOnlyUsedTextureUnits)
 extern uint8_t g_usedUnits;
 // unmaps texcoord0.w from a program's output map (a VS output of texcoord0.w for a 2D / no texture hangs the PICA)
 void texcoord0WOff(shaderProgram_s* sp, bool bound);  // bound: sp is the program citro3d has bound now  // texture units the current draw samples (validate.cpp)

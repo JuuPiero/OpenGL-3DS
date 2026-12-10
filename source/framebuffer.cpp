@@ -134,6 +134,7 @@ static void clearWithQuad(bool color, bool depth, bool stencil) {
         G.boundUser = nullptr;
     }
     const FFProgram& p = G.ff[FF_UNLIT];
+    G.ffUniformsValid = false;  // the identity mvp below replaces what uploadFFMatrices wrote
     C3D_FVec* m = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, p.uMvp, 4);
     for (int r = 0; r < 4; r++) {
         m[r].x = r == 0 ? 1.0f : 0.0f;
