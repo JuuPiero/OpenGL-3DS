@@ -132,6 +132,7 @@ void ensureFrame() {
         uint64_t w0 = svcGetSystemTick();
         C3D_FrameBegin((G.flags & GL3DS_INIT_VSYNC_OFF) ? 0 : C3D_FRAME_SYNCDRAW);
         G.frameWaitTicks += svcGetSystemTick() - w0;
+        if (g_profOn) profRunFinished();
         G.inFrame = true;
         // FrameBegin waited for the previous frame: everything submitted so far is complete
         G.completed = G.stamp - 1;
@@ -153,10 +154,13 @@ void gpuFlushAndWait() {
         used[i] = G.screens[i] && G.screens[i]->used;
         if (G.screens[i]) G.screens[i]->used = false;
     }
+    if (g_profOn) profBeforeFrameEnd();
     C3D_FrameEnd(0);
+    if (g_profOn) profAfterFrameEnd(false, 0);
     uint64_t w0 = svcGetSystemTick();
     C3D_FrameBegin(0);  // waits for the queue
     G.frameWaitTicks += svcGetSystemTick() - w0;
+    if (g_profOn) profRunFinished();
     for (int i = 0; i < 3; i++)
         if (G.screens[i]) G.screens[i]->used = used[i];
     G.completed = G.stamp;
@@ -180,13 +184,16 @@ void gpuBeginSync() {
         g_syncUsed[i] = G.screens[i] && G.screens[i]->used;
         if (G.screens[i]) G.screens[i]->used = false;
     }
+    if (g_profOn) profBeforeFrameEnd();
     C3D_FrameEnd(0);
+    if (g_profOn) profAfterFrameEnd(false, 0);
 }
 void gpuEndSync() {
     if (!g_syncInFrame) return;
     uint64_t w0 = svcGetSystemTick();
     C3D_FrameBegin(0);
     G.frameWaitTicks += svcGetSystemTick() - w0;
+    if (g_profOn) profRunFinished();
     for (int i = 0; i < 3; i++)
         if (G.screens[i]) G.screens[i]->used = g_syncUsed[i];
     G.completed = G.stamp;
@@ -343,6 +350,7 @@ int gl3dsInitEx(const gl3dsConfig* cfg) {
 
 void gl3dsExit(void) {
     if (!G.initialized) return;
+    gl3dsGpuProfile(0);
     if (G.inFrame) {
         C3D_FrameEnd(0);
         G.inFrame = false;
@@ -368,7 +376,12 @@ void gl3dsSwapBuffers(void) {
         if (!(G.flags & GL3DS_INIT_VSYNC_OFF)) gspWaitForVBlank();
         return;
     }
+    if (g_profOn) profBeforeFrameEnd();
     C3D_FrameEnd(0);
+    if (g_profOn) {
+        profAfterFrameEnd(true, G.stats.frame + 1);
+        profFrameStart();
+    }
     G.inFrame = false;
     G.stamp++;
     G.stats.frame++;

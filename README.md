@@ -326,6 +326,17 @@ cũ được giữ khi gắn) hoặc **renderbuffer màu**; renderbuffer depth /
 phải chờ trong frame trước: lúc bắt đầu frame — frame trước + VBlank — và các lần flush giữa frame;
 thời gian CPU thật của một frame = thời gian giữa hai lần swap − `waitMs`).
 
+**Đo thời gian GPU trên máy thật** (`gl3dsGpuProfile`, `gl3dsGpuMarker`, `gl3dsGetGpuFrame`,
+`gl3dsGpuEventCounts`): khi bật, mỗi mục trong hàng đợi GX của citro3d (command list, memory fill, texture copy,
+display transfer ra màn hình) được tính giờ bằng ngắt báo xong của nó (callback GSP cho PSC0 / PSC1 / P3D / PPF / DMA —
+đừng dùng các callback đó cùng lúc). `gl3dsGpuMarker("shadow maps")` đặt tên cho phần việc GPU gửi từ đó trở đi (trả
+về tên trước để thư viện khôi phục lại); `gl3dsGetGpuFrame` trả về bản ghi của frame mới nhất đã chạy xong trên GPU
+(tổng GPU ms, phần display transfer, số lần chạy hàng đợi, ms theo từng tên). Command list được đo bằng một lệnh fill
+256 byte VRAM xếp ngay sau nó (một buffer, PSC0): không đếm được ngắt P3D theo list (Citra phát 5 ngắt cho 3 list).
+Chi phí khi bật: thêm một command list + một fill nhỏ cho mỗi marker, và chờ ngắn trên CPU cho ngắt cuối của mỗi lần
+chạy (tính vào `waitMs`). Tắt (mặc định) thì marker trả về ngay. Citra hoàn thành việc GPU tức thì: chỉ số trên máy
+thật mới có ý nghĩa. ThreeDS đặt sẵn marker "shadow maps" và "planar shadows".
+
 ## Extension
 
 | Extension | Nội dung |

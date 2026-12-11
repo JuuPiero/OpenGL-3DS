@@ -509,6 +509,19 @@ void deferFree(void* p, bool vram);
 void processFrees();
 uint8_t* ringAlloc(uint32_t bytes, uint32_t align = 8);  // may flush the GPU; null if too big
 bool checkCommandSpace(uint32_t words); // flushes mid-frame when the command buffer is full
+// GPU timeline profiling (gpuprof.cpp, gl3dsGpuProfile): every gx queue entry is noted while g_profOn
+extern bool g_profOn;
+void profSplit();                      // C3D_FrameSplit + a fence fill after the list it queued
+void profNoteFill();                   // after a C3D_FrameBufClear (one buffer: PSC0)
+void profNoteCopy();                   // after a queued GX_TextureCopy
+void profBeforeFrameEnd();             // right before C3D_FrameEnd
+void profAfterFrameEnd(bool final, unsigned frame);
+void profRunFinished();                // after C3D_FrameBegin returned (the submitted run is complete)
+void profFrameStart();                 // a new frame records under "other" until its first marker
+inline void frameSplit() {
+    if (g_profOn) profSplit();
+    else C3D_FrameSplit(0);
+}
 bool objectInUse(uint32_t useStamp);
 void* linearAllocTracked(size_t size);
 

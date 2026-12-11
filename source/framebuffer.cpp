@@ -209,8 +209,9 @@ void clearInternal(GLbitfield mask) {
         u32 d = (u32)(G.clearDepth * 16777215.0f + 0.5f);
         u32 v = (d >> 16) | (((d >> 8) & 0xFF) << 8) | ((d & 0xFF) << 16) | 0xFF000000u;
         checkCommandSpace(64);
-        C3D_FrameSplit(0);
+        frameSplit();
         C3D_FrameBufClear(G.curFb, C3D_CLEAR_COLOR, v, 0);
+        if (g_profOn) profNoteFill();
         G.queueEntries += 2;
         C3D_SetFrameBuf(G.curFb);
         return;
@@ -236,13 +237,15 @@ void clearInternal(GLbitfield mask) {
                 (depth && !stencil && (!d24s8 || !G.everStencil));
     if (full && colorAll && dsOk) {
         checkCommandSpace(64);
-        C3D_FrameSplit(0);  // queue the draws recorded so far before the fill
+        frameSplit();  // queue the draws recorded so far before the fill
         // one buffer per memory fill: a fill of color + depth runs on both PSC units, but libctru's GX queue
         // completes the command on PSC0 alone — on hardware the next command list then never finished
         // (black screen; Citra completes both units at once). Single fills always use unit 0 / PSC0.
         bool depthFill = depth || stencil;
         if (color) C3D_FrameBufClear(fb, C3D_CLEAR_COLOR, colorFillValue(fb->colorFmt), 0);
+        if (color && g_profOn) profNoteFill();
         if (depthFill) C3D_FrameBufClear(fb, C3D_CLEAR_DEPTH, 0, depthFillValue(fb->depthFmt));
+        if (depthFill && g_profOn) profNoteFill();
         G.queueEntries += 1 + (color ? 1 : 0) + (depthFill ? 1 : 0);
         // the framebuffer is bound again (cache invalidated) before the next draw
         C3D_SetFrameBuf(fb);

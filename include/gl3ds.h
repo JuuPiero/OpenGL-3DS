@@ -112,6 +112,41 @@ typedef struct gl3dsStats {
 
 void gl3dsGetStats(gl3dsStats* stats);
 
+/* GPU timeline profiling, for real hardware (Citra completes GPU work at once: its times mean nothing).
+ * citro3d runs a frame's gx queue (command lists, memory fills, texture copies, the display transfers to the
+ * screens) when the frame ends; while profiling, each queue entry is timed by its completion interrupt (GSP event
+ * callbacks for PSC0, PSC1, P3D, PPF and DMA are installed: don't use those callbacks meanwhile) and the GPU time
+ * of a frame is split into sections named by gl3dsGpuMarker. A frame's record is complete after the next frame
+ * started drawing (its C3D_FrameBegin waited for the queue). Profiling costs one extra command list per marker
+ * (a few microseconds of GPU time) and a short CPU wait per queue run for the last interrupt. Off by default:
+ * gl3dsGpuMarker then returns at once. */
+#define GL3DS_GPU_MAX_SECTIONS 16
+typedef struct gl3dsGpuSection {
+    const char* label;   /* interned (valid until gl3dsExit); "other" = work queued before the first marker */
+    float    ms;         /* GPU time of the queue entries added under this label */
+    unsigned lists, fills, copies;
+} gl3dsGpuSection;
+typedef struct gl3dsGpuFrame {
+    unsigned frame;      /* gl3dsStats.frame of that frame */
+    float    gpuMs;      /* sum over the frame's queue runs of queue start -> last completion */
+    float    presentMs;  /* display transfers to the screens (part of gpuMs) */
+    float    submitMs;   /* CPU time of C3D_FrameEnd (split + data cache flush of the linear heap + queue start) */
+    unsigned runs;       /* queue runs: 1 + mid-frame flushes / synchronous read-backs */
+    unsigned complete;   /* 0 = an interrupt was missed or too many entries: times are partial */
+    unsigned sectionCount;
+    gl3dsGpuSection sections[GL3DS_GPU_MAX_SECTIONS];
+} gl3dsGpuFrame;
+
+void gl3dsGpuProfile(int enable);
+int gl3dsGpuProfiling(void);
+/* Names the GPU work queued from now on (the work so far becomes its own command list). Returns the previous
+ * label so a library can restore it (gl3dsGpuMarker(prev)); NULL when profiling is off. */
+const char* gl3dsGpuMarker(const char* label);
+/* 1 = a frame's GPU work completed since the last call: its record is in *out. */
+int gl3dsGetGpuFrame(gl3dsGpuFrame* out);
+/* Interrupts seen since profiling started: PSC0, PSC1, P3D, PPF, DMA. */
+void gl3dsGpuEventCounts(unsigned counts[5]);
+
 /* GLSL programs baked at build time from source files (glsl2pica --bake out.c a.vert a.frag ...):
  * the generated C file registers its table from a constructor. glCompileShader of a registered
  * source does not run the compiler, and glLinkProgram of a registered vertex + fragment pair loads

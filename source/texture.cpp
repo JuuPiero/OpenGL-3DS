@@ -249,8 +249,9 @@ bool textureMakeVram(TextureObj* t) {
     GSPGPU_FlushDataCache(old, bytes);
     if (G.inFrame) {
         checkCommandSpace(64);
-        C3D_FrameSplit(0);
+        frameSplit();
         GX_TextureCopy((u32*)old, 0, (u32*)nt.data, 0, bytes, 8);
+        if (g_profOn) profNoteCopy();
         G.queueEntries += 2;
     } else {
         C3D_SyncTextureCopy((u32*)old, 0, (u32*)nt.data, 0, bytes, 8);
@@ -294,8 +295,9 @@ void textureMipmapVram(TextureObj* t) {
     GSPGPU_FlushDataCache(chain, total);
     ensureFrame();
     checkCommandSpace(64);
-    C3D_FrameSplit(0);
+    frameSplit();
     GX_TextureCopy((u32*)chain, 0, (u32*)t->tex.data, 0, total, 8);
+    if (g_profOn) profNoteCopy();
     G.queueEntries += 2;
     deferFree(chain, false);
     t->useStamp = G.stamp;
@@ -362,8 +364,9 @@ static void uploadLevel(TextureObj* t, int face, int level, int lw, int lh, int 
     ensureFrame();
     uploadTiled(staging, lw, lh, t->fmt, x0, y0, src, rx, ry);
     GSPGPU_FlushDataCache(staging, bytes);
-    C3D_FrameSplit(0);
+    frameSplit();
     GX_TextureCopy((u32*)staging, 0, (u32*)dst, 0, bytes, 8);
+    if (g_profOn) profNoteCopy();
     G.queueEntries += 2;
     deferFree(staging, false);
 }
