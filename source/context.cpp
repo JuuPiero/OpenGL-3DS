@@ -121,7 +121,7 @@ void applyFramebuffer() {
         G.shadowPass = shadow;
         C3D_FragOpMode(shadow ? GPU_FRAGOPMODE_SHADOW : GPU_FRAGOPMODE_GL);
         if (shadow) C3D_FragOpShadow(1.0f, 0.0f);
-        G.dirty |= D_TEXENV | D_ALPHATEST;
+        G.dirty |= D_TEXENV | D_ALPHATEST | D_DEPTHTEST;
     }
     // viewport / clip fix depend on the target; textures may have been rendered to
     G.dirty = (G.dirty & ~D_FRAMEBUFFER) | D_VIEWPORT | D_MATRICES | D_TEXTURES | D_DEPTHMAP;

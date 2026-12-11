@@ -227,7 +227,7 @@ làm **toạ độ texture** thì đi vào texcoord của unit tương ứng. T�
 ## Những gì đã có
 
 Mọi mục dưới đây đều được kiểm tra trên giả lập Citra (ảnh trong `screenshots/`) và/hoặc bằng unit
-test; xem phần [Ví dụ](#ví-dụ). Riêng shadow map chưa kiểm tra được (xem Giới hạn).
+test; xem phần [Ví dụ](#ví-dụ). Shadow map chỉ kiểm tra được bằng renderer phần mềm của Citra bản Qt (`citra-qt.exe`, `graphics_api = 0` trong `user/config/qt-config.ini` của bản portable có đủ DLL Qt).
 
 **Context, framebuffer, trạng thái raster**
 - `glViewport`, `glScissor`, `glDepthRange`, `glClear` (color/depth/stencil/accum, tôn trọng scissor và
@@ -293,7 +293,7 @@ thái được **gộp thành một lệnh vẽ**.
   shader — shader cố định chỉ quay +Z theo pháp tuyến, nên normal map tiếp tuyến cần shader riêng xuất
   quaternion đầy đủ, xem ThreeDS), `glLightingShadow3DS` + `glLightShadow3DS` (đèn được làm tối theo
   shadow map của unit 0, ambient giữ nguyên). Đã kiểm tra bump mapping qua ví dụ `normal_map` của
-  ThreeDS; phần bóng chưa kiểm tra được (xem Giới hạn).
+  ThreeDS; phần bóng đã kiểm tra bằng renderer phần mềm của Citra (ví dụ `shadow`).
 - Với `GL_TEXTURE_COMBINERS_3DS` / program, unit 0 lấy cube map khi `GL_TEXTURE_CUBE_MAP` đang bật.
 - **Texgen**: `glTexGen*` (`GL_OBJECT_LINEAR`, `GL_EYE_LINEAR`, `GL_SPHERE_MAP`, `GL_REFLECTION_MAP`,
   `GL_NORMAL_MAP`), `GL_TEXTURE_GEN_S/T/R/Q`, `glTexGeniOES` + `GL_TEXTURE_GEN_STR_OES`.
@@ -376,10 +376,11 @@ Những thứ phần cứng không có và không mô phỏng được:
 - **Độ chính xác**: vertex shader float24, combiner 8 bit (mọi giá trị trung gian kẹp 0..1), depth 24 bit.
 - **Cube map, shadow map, chiếu phối cảnh của texture** chỉ trên unit 0. Shadow map: toạ độ (s, t) không
   chia cho q trừ khi bật `GL_TEXTURE_SHADOW_PERSPECTIVE_3DS` (khi đó chia cho texcoord0w = độ sâu tham
-  chiếu, dùng độ sâu tuyến tính), chỉ phép so sánh `GL_LEQUAL`. Shadow map **chưa kiểm tra được**: Citra
-  Vulkan chỉ mô phỏng chế độ shadow của PICA khi có `VK_EXT_fragment_shader_interlock` (GPU NVIDIA của
-  máy thử bị Citra đưa vào danh sách đen, GPU AMD không có; renderer OpenGL / phần mềm không chạy với bản
-  SDL này): shadow map giữ nguyên một giá trị, mọi thứ bị coi là trong bóng. Cần kiểm tra trên máy thật.
+  chiếu, dùng độ sâu tuyến tính), chỉ phép so sánh `GL_LEQUAL`. Shadow map kiểm tra bằng renderer phần mềm của Citra bản Qt (`citra-qt.exe`, `graphics_api = 0` trong `user/config/qt-config.ini` của bản portable có đủ DLL Qt); renderer
+  Vulkan của Citra chỉ mô phỏng chế độ shadow của PICA khi có `VK_EXT_fragment_shader_interlock` (máy thử không có:
+  mọi thứ bị coi là trong bóng). Trước bản sửa 2026-12, lệnh clear của lượt shadow tính độ sâu 1.0 bằng float
+  (`1.0f * 16777215.0f + 0.5f` = 16777216) nên shadow map luôn bị clear về độ sâu 0 — mọi thứ trong bóng, ở mọi nơi.
+  Lượt shadow tắt depth test (FBO shadow không có depth buffer). Chưa chạy trên máy thật.
 - **Một clip plane** phần cứng (các plane khác bị bỏ qua).
 - Texture NPOT được resample (hơi mờ), `glTexSubImage` trên texture NPOT là gần đúng.
 - `GL_COLOR_MATERIAL` DIFFUSE / AMBIENT: ambient của đèn điểm có suy giảm được tính không suy giảm.
@@ -416,7 +417,7 @@ Mỗi thư mục trong `examples/` build ra một `.3dsx`; ảnh chụp từ Cit
 | `fbcopy` | `glReadPixels` (kiểm tra 4 góc, kết quả trong log), `glCopyTexSubImage2D`, FBO giữ nội dung + `glTexSubImage2D` + `glGenerateMipmap`, renderbuffer màu + `glCopyTexImage2D`. |
 | `lighting2` | Specular tách riêng, color material DIFFUSE chính xác, đèn cường độ 2.5, clip plane, vật liệu mặt sau, stencil hai mặt. |
 | `legacy` | Display list (lồng nhau, `glDrawArrays` trong list), motion blur bằng accumulation buffer. |
-| `shadow` | Shadow map bằng pipeline cố định (texgen + texture matrix) và GLSL `shadow2D` (chưa kiểm tra được trên Citra). |
+| `shadow` | Shadow map bằng pipeline cố định (texgen + texture matrix) và GLSL `shadow2D` (đúng trên renderer phần mềm của Citra; Vulkan: mọi thứ trong bóng). |
 
 ## Kiểm thử
 

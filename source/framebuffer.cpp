@@ -104,12 +104,21 @@ static u32 colorFillValue(GPU_COLORBUF fmt) {
     }
 }
 
+// d in [0, 1] -> an n-bit unsigned depth. In double: in float, 1.0f * 16777215.0f + 0.5f rounds to 16777216 (24-bit
+// mantissa) = 0x1000000 — a clear depth of 1 became depth 0 (+ a stray stencil / intensity bit).
+static u32 depthBits(float d, u32 maxValue) {
+    if (!(d > 0.0f)) return 0;
+    if (d >= 1.0f) return maxValue;
+    const u32 v = (u32)((double)d * (double)maxValue + 0.5);
+    return v > maxValue ? maxValue : v;
+}
+
 static u32 depthFillValue(GPU_DEPTHBUF fmt) {
     float d = 1.0f - G.clearDepth;  // the PICA depth is reversed (1 = near)
     switch (fmt) {
-        case GPU_RB_DEPTH16: return (u32)(d * 65535.0f + 0.5f);
-        case GPU_RB_DEPTH24: return (u32)(d * 16777215.0f + 0.5f);
-        default: return ((u32)(G.clearStencil & 0xFF) << 24) | (u32)(d * 16777215.0f + 0.5f);
+        case GPU_RB_DEPTH16: return depthBits(d, 0xFFFF);
+        case GPU_RB_DEPTH24: return depthBits(d, 0xFFFFFF);
+        default: return ((u32)(G.clearStencil & 0xFF) << 24) | depthBits(d, 0xFFFFFF);
     }
 }
 
@@ -206,7 +215,7 @@ void clearInternal(GLbitfield mask) {
     if (G.shadowPass) {
         // shadow map: "depth" lives in the texture: fill 24-bit depth (big-endian) + intensity 255
         if (!(mask & GL_DEPTH_BUFFER_BIT)) return;
-        u32 d = (u32)(G.clearDepth * 16777215.0f + 0.5f);
+        u32 d = depthBits(G.clearDepth, 0xFFFFFF);
         u32 v = (d >> 16) | (((d >> 8) & 0xFF) << 8) | ((d & 0xFF) << 16) | 0xFF000000u;
         checkCommandSpace(64);
         frameSplit();

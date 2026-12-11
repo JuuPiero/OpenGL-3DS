@@ -225,7 +225,10 @@ blocks in C3D_FrameBegin) while Citra drew normally. Checked with bring-up apps 
   map (24-bit, big-endian in bytes 0..2, intensity byte 3 = combiner GREEN, nearest kept); lookup
   (Shadow2D, unit 0): s, t (divided by w unless orthographic), reference = min(|texcoord0w|, 1) - 2*bias,
   lit = stored >= ref ? intensity : 0. The library uses orthographic mode, a non-reversed depth map in
-  the shadow pass and green = 0. The portable Citra Vulkan build here leaves the map at depth ~0; its
+  the shadow pass and green = 0. VERIFIED 2026-12 in Citra Qt's software renderer (portable copy + Qt DLLs, qt-config.ini
+  graphics_api=0): the "map at depth ~0" seen before was OUR bug — the shadow clear computed (u32)(1.0f * 16777215.0f
+  + 0.5f) = 0x1000000 in float (depthBits() now, in double); the shadow pass also disables the depth test (no depth
+  buffer). Older note: the portable Citra Vulkan build here leaves the map at depth ~0; its
   software renderer is unavailable (SDL without rendering) — unverified, flag it in any report.
   Root cause found later: this Citra emulates PICA shadow rendering in Vulkan only with
   VK_EXT_fragment_shader_interlock (blacklisted on the NVIDIA driver, absent on the AMD iGPU); a

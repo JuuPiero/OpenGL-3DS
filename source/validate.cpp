@@ -37,6 +37,12 @@ static void applyDepthTest() {
     if (G.colorMask[1]) mask |= GPU_WRITE_GREEN;
     if (G.colorMask[2]) mask |= GPU_WRITE_BLUE;
     if (G.colorMask[3]) mask |= GPU_WRITE_ALPHA;
+    if (G.shadowPass) {
+        // shadow map: no depth buffer (citro3d disables depth reads / writes for it) — the PICA shadow mode keeps the
+        // nearest depth in the texture itself, so the GL depth test would only compare against a disabled buffer
+        C3D_DepthTest(false, GPU_ALWAYS, (GPU_WRITEMASK)mask);
+        return;
+    }
     // GL: the depth buffer is only written while the depth test is enabled
     if (G.depthTest && G.depthMask) mask |= GPU_WRITE_DEPTH;
     C3D_DepthTest(G.depthTest, (GPU_TESTFUNC)mapDepthFunc(G.depthFunc), (GPU_WRITEMASK)mask);
