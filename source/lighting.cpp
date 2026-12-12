@@ -136,14 +136,25 @@ void uploadLighting() {
         C3D_LightEnvClampHighlights(&pl.env, clamp != 0);
         pl.clampHighlights = clamp;
     }
-    // GL_3DS_lighting_maps
-    int bump = G.bumpMode == GL_NORMAL_MAP ? GPU_BUMP_AS_BUMP : G.bumpMode == GL_TANGENT_MAP_3DS ? GPU_BUMP_AS_TANG : GPU_BUMP_NOT_USED;
-    int bumpKey = bump | (G.bumpUnit << 4) | (G.bumpReconstructZ ? 0x100 : 0);
+    // GL_3DS_lighting_maps; a GLSL program writing gl3ds_Normal brings its own normal map
+    GLenum bumpMode = G.bumpMode;
+    int bumpUnit = G.bumpUnit;
+    bool bumpRz = G.bumpReconstructZ;
+    {
+        ProgramObj* prog = G.program;
+        if (prog && prog->linked && prog->glsl && (prog->hdr->fs.flags & glsl::FS_PRESENT) && (prog->hdr->fs.flags & glsl::FS_BUMP)) {
+            bumpMode = GL_NORMAL_MAP;
+            bumpUnit = prog->hdr->fs.bump & 3;
+            bumpRz = (prog->hdr->fs.bump & 0x100) != 0;
+        }
+    }
+    int bump = bumpMode == GL_NORMAL_MAP ? GPU_BUMP_AS_BUMP : bumpMode == GL_TANGENT_MAP_3DS ? GPU_BUMP_AS_TANG : GPU_BUMP_NOT_USED;
+    int bumpKey = bump | (bumpUnit << 4) | (bumpRz ? 0x100 : 0);
     if (bumpKey != pl.bumpKey) {
         C3D_LightEnvBumpMode(&pl.env, (GPU_BUMPMODE)bump);
-        C3D_LightEnvBumpSel(&pl.env, G.bumpUnit);
+        C3D_LightEnvBumpSel(&pl.env, bumpUnit);
         // citro3d: true = z taken from the map, false = reconstructed from x, y
-        C3D_LightEnvBumpNormalZ(&pl.env, !G.bumpReconstructZ);
+        C3D_LightEnvBumpNormalZ(&pl.env, !bumpRz);
         pl.bumpKey = bumpKey;
     }
     int shadowKey = (int)G.shadowFlags | (G.shadowUnit << 8);

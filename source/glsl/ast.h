@@ -77,6 +77,8 @@ enum BuiltinVar {
     BV_POINTCOORD,
     // GL_3DS_fragment_lighting (vertex outputs / fragment inputs)
     BV_3DS_EYENORMAL, BV_3DS_EYEPOSITION, BV_3DS_FRAG_PRIMARY, BV_3DS_FRAG_SECONDARY,
+    // GL_3DS_fragment_lighting normal maps: full tangent frame (vertex) / normal from a texture (fragment)
+    BV_3DS_EYEQUATERNION, BV_3DS_NORMAL,
 };
 
 enum ExprOp : uint8_t {

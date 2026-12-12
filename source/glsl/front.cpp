@@ -1158,6 +1158,7 @@ struct Front {
             else if (!strcmp(name, "gl_PointSize")) { id = BV_POINTSIZE; t = mkType(BT_FLOAT); }
             else if (!strcmp(name, "gl3ds_EyeNormal")) { id = BV_3DS_EYENORMAL; t = mkType(BT_FLOAT, 3); }
             else if (!strcmp(name, "gl3ds_EyePosition")) { id = BV_3DS_EYEPOSITION; t = mkType(BT_FLOAT, 3); }
+            else if (!strcmp(name, "gl3ds_EyeQuaternion")) id = BV_3DS_EYEQUATERNION;
         } else {
             if (!strcmp(name, "gl_FragColor")) id = BV_FRAGCOLOR;
             else if (!strcmp(name, "gl_FragData")) { id = BV_FRAGDATA; t.array = 1; }
@@ -1166,6 +1167,7 @@ struct Front {
             else if (!strcmp(name, "gl_PointCoord")) D.error(ln, "gl_PointCoord is not available on the PICA200 texture combiners");
             else if (!strcmp(name, "gl3ds_FragmentPrimaryColor")) { id = BV_3DS_FRAG_PRIMARY; q = Q_BUILTIN_IN; }
             else if (!strcmp(name, "gl3ds_FragmentSecondaryColor")) { id = BV_3DS_FRAG_SECONDARY; q = Q_BUILTIN_IN; }
+            else if (!strcmp(name, "gl3ds_Normal")) { id = BV_3DS_NORMAL; t = mkType(BT_FLOAT, 3); }
         }
         if (id == BV_NONE) return nullptr;
         if ((id >= BV_3DS_EYENORMAL) && !sh->ext3dsLighting)

@@ -95,6 +95,8 @@ struct FsGen {
     int cap = 0, count = 0;
     Node* outColor[4] = {nullptr, nullptr, nullptr, nullptr};
     bool wroteColor = false;
+    Node* outNormal[3] = {nullptr, nullptr, nullptr};   // gl3ds_Normal
+    bool wroteNormal = false;
     Node* discardCond = nullptr;
     int discardLine = 0;
     Vec<TexUse> tex;
@@ -383,6 +385,10 @@ struct FsGen {
             if (!s->written) return;
             for (int i = 0; i < 4; i++) outColor[i] = v[i];
             wroteColor = true;
+        }
+        if (s->builtin == BV_3DS_NORMAL && s->written) {
+            for (int i = 0; i < 3; i++) outNormal[i] = v[i];
+            wroteNormal = true;
         }
     }
 };
@@ -789,6 +795,28 @@ struct Planner {
     }
 };
 
+// What a gl3ds_Normal lane depends on: texture uses (one allowed) and their lanes, anything else
+// per-pixel (varyings, lighting colors), per-pixel math the combiners can't do (error nodes).
+struct NormalLeaves {
+    int tex = -1;
+    uint8_t lanes = 0;   // bit l: lane l of the texture use
+    bool other = false, err = false;
+};
+static void normalLeaves(Node* n, NormalLeaves& L) {
+    if (n->kind == N_ERR) { L.err = true; return; }
+    if (n->kind == N_VAR) { L.other = true; return; }
+    if (n->kind == N_SRC) {
+        if (n->src < S_TEXUSE) { L.other = true; return; }
+        int t = n->src - S_TEXUSE;
+        if (L.tex >= 0 && L.tex != t) L.other = true;
+        L.tex = t;
+        L.lanes |= (uint8_t)(1u << n->lane);
+        return;
+    }
+    if (n->uniform) return;
+    for (int i = 0; i < n->nk; i++) normalLeaves(n->k[i], L);
+}
+
 void compileFragment(Arena& A, Strings& S, Diag& D, Shader* fs, FsResult* out) {
     FsGen* g = A.make<FsGen>();
     new (g) FsGen(A, S, D);
@@ -1069,6 +1097,32 @@ void compileFragment(Arena& A, Strings& S, Diag& D, Shader* fs, FsResult* out) {
             }
         }
         out->fs.bufColor = color;
+    }
+    // ---------------------------------------------------------------- normal map (gl3ds_Normal)
+    // The lighting unit reads the normal straight from a texture unit (rgb * 2 - 1, rotated by
+    // the interpolated tangent-frame quaternion): gl3ds_Normal must be the x, y (and z) of ONE
+    // lookup, x from its red, y from its green; whatever scaling the shader does is not applied.
+    // z from anything else (constant, sqrt(1 - x^2 - y^2)...) = z reconstructed by the PICA.
+    if (g->wroteNormal) {
+        NormalLeaves L[3];
+        bool constant = true;
+        for (int i = 0; i < 3; i++) {
+            normalLeaves(g->outNormal[i], L[i]);
+            constant = constant && g->outNormal[i]->uniform && L[i].lanes == 0;
+        }
+        if (constant) {
+            Node** n = g->outNormal;
+            bool up = n[0]->kind == N_CONST && n[1]->kind == N_CONST && n[2]->kind == N_CONST && n[0]->value == 0 && n[1]->value == 0 && n[2]->value > 0;
+            if (!up) D.warn(0, "gl3ds_Normal is not from a texture: ignored (the lighting unit takes the normal from a normal map only)");
+        } else {
+            int tex = L[0].tex;
+            bool ok = tex >= 0 && !L[0].err && !L[0].other && !L[1].err && !L[1].other && L[0].lanes == 1 && L[1].tex == tex && L[1].lanes == 2 && g->tex[tex].kind == UNIT_2D;
+            if (!ok) D.error(0, "gl3ds_Normal must come from one normal-map lookup: x from its red, y from its green (e.g. texture2D(map, uv).xyz * 2.0 - 1.0)");
+            bool zFromMap = !L[2].err && !L[2].other && L[2].tex == tex && L[2].lanes == 4;
+            out->fs.bump = (uint16_t)(g->tex[tex].unit | (zFromMap ? 0 : 0x100));
+            flags |= FS_BUMP;
+            if (!(flags & FS_LIGHTING)) D.warn(0, "gl3ds_Normal has no effect: the shader does not use gl3ds_FragmentPrimaryColor / SecondaryColor");
+        }
     }
     out->fs.flags = flags;
 }

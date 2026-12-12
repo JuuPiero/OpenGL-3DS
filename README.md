@@ -342,7 +342,7 @@ thật mới có ý nghĩa. ThreeDS đặt sẵn marker "shadow maps" và "plana
 | Extension | Nội dung |
 |---|---|
 | `GL_3DS_glsl` | `GL_SHADER_BINARY_GLSL_PICA_3DS` (glShaderBinary), `GL_PROGRAM_BINARY_GLSL_PICA_3DS` (glProgramBinary / glGetProgramBinary): program container của `glsl2pica`; `gl3dsRegisterBakedPrograms`. |
-| `GL_3DS_fragment_lighting` (GLSL) | `#extension GL_3DS_fragment_lighting : enable`: vertex shader ghi `gl3ds_EyeNormal` / `gl3ds_EyePosition` (vec3 không gian mắt), fragment shader đọc `gl3ds_FragmentPrimaryColor` / `gl3ds_FragmentSecondaryColor` (kết quả fragment lighting theo trạng thái `glLight*` / `glMaterial*`). |
+| `GL_3DS_fragment_lighting` (GLSL) | `#extension GL_3DS_fragment_lighting : enable`: vertex shader ghi `gl3ds_EyeNormal` / `gl3ds_EyePosition` (vec3 không gian mắt), fragment shader đọc `gl3ds_FragmentPrimaryColor` / `gl3ds_FragmentSecondaryColor` (kết quả fragment lighting theo trạng thái `glLight*` / `glMaterial*`). Normal map: vertex shader ghi `gl3ds_EyeQuaternion` (vec4: quaternion của khung tiếp tuyến trong không gian mắt, thay cho quaternion chỉ từ pháp tuyến), fragment shader ghi `gl3ds_Normal` (vec3) = các kênh r, g (b tùy ý) của MỘT lần đọc texture 2D, dạng `t.xyz * 2.0 - 1.0` (scale x / y cho phép, bị bỏ qua) → program bật bump mode `GL_NORMAL_MAP` của fragment lighting với unit đó (b không đọc từ map = reconstructZ); hằng (0, 0, 1) bị bỏ qua; `normalize` / swizzle khác / giá trị không đến từ texture = lỗi. |
 | `GL_3DS_shader_binary` | `GL_SHADER_BINARY_PICA_3DS`: shader picasso; `gl3dsShaderEntry`; `GL_GEOMETRY_SHADER`. |
 | `GL_3DS_texture_combiners` | `glCombiner*3DS`: điều khiển trực tiếp 6 tầng TEV (khi có program picasso, hoặc `glEnable(GL_TEXTURE_COMBINERS_3DS)`). Nguồn thêm: `GL_FRAGMENT_PRIMARY_COLOR_3DS`, `GL_FRAGMENT_SECONDARY_COLOR_3DS`, `GL_PREVIOUS_BUFFER_3DS`, `GL_TEXTURE3` (texture thủ tục); hàm `GL_MULTIPLY_ADD_3DS`, `GL_ADD_MULTIPLY_3DS`; operand `GL_SRC_R/G/B_3DS`. |
 | `GL_3DS_procedural_texture` | Unit 3 (texture thủ tục, không tốn bộ nhớ): `glEnable(GL_PROCEDURAL_TEXTURE_3DS)`, `glProcTexParameteri3DS` (bộ toạ độ, clamp / pulse / mirrored repeat, hàm U, V, U+V, √(U²+V²), min, max..., shift, filter), `glProcTexNoise3DS`, `glProcTexLut3DS` (bảng noise / RGB / alpha, 129 giá trị), `glProcTexColorTable3DS` (tối đa 256 màu). |
@@ -365,6 +365,11 @@ thật mới có ý nghĩa. ThreeDS đặt sẵn marker "shadow maps" và "plana
   object GL của context cũ bị bỏ (hãy xóa chúng trước khi `gl3dsExit`).
 - `gl3ds_EyeNormal` trong GLSL được xuất đúng dạng quaternion pháp tuyến của PICA (trước đây bị xuất như vector nhìn:
   mặt hướng lên bị tối trong shader GLSL có fragment lighting và material có env map). Test `glsl_eye_normal_quaternion`.
+- Normal map trong GLSL (`gl3ds_EyeQuaternion` + `gl3ds_Normal`, test `glsl_normal_map`): trình biên dịch tự nhận ra unit
+  của normal map và ghi vào program (`CtrFs::bump`, cờ `FS_BUMP`); runtime dùng nó thay cho trạng thái `glLightingBumpMap3DS`
+  khi vẽ với program đó.
+- Sửa 2026-12: khi một fragment shader đọc nhiều texture, việc đổi số unit sampler → bảng uniform có thể dời một unit hai lần
+  (hai unit cùng đọc một texture).
 
 ## Giới hạn còn lại
 

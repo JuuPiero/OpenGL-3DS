@@ -118,6 +118,9 @@ uint8_t* buildProgram(const char* vs, size_t vlen, const char* fs, size_t flen, 
             names.push(A, l.name);
         }
         CtrFs fsPlan = fr->fs;
+        // sampler index -> uniform table index, from the plan's original indices (remapping in place
+        // let a unit already moved to table index j be moved again by sampler j: two units, one texture)
+        bool unitDone[4] = {false, false, false, false};
         for (int i = 0; i < fr->samplers.n; i++) {
             const UniformLeaf& l = fr->samplers[i];
             CtrUniform u;
@@ -127,7 +130,11 @@ uint8_t* buildProgram(const char* vs, size_t vlen, const char* fs, size_t flen, 
             u.fsSlot = -1;
             unifs.push(A, u);
             names.push(A, l.name);
-            for (int k = 0; k < 4; k++) if (fsPlan.units[k].uniform == i && fsPlan.units[k].kind) fsPlan.units[k].uniform = (int16_t)(unifs.n - 1);
+            for (int k = 0; k < 4; k++)
+                if (!unitDone[k] && fsPlan.units[k].uniform == i && fsPlan.units[k].kind) {
+                    fsPlan.units[k].uniform = (int16_t)(unifs.n - 1);
+                    unitDone[k] = true;
+                }
         }
         if (!fs) {
             memset(&fsPlan, 0, sizeof(fsPlan));

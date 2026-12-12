@@ -34,7 +34,8 @@ struct CtrUnit {
     uint8_t coord;           // texture coordinate set (0..2)
 };
 
-enum : uint32_t { FS_PRESENT = 1, FS_LIGHTING = 2, FS_SECONDARY = 4 };
+// FS_BUMP: the fragment shader writes gl3ds_Normal from a normal map (CtrFs::bump)
+enum : uint32_t { FS_PRESENT = 1, FS_LIGHTING = 2, FS_SECONDARY = 4, FS_BUMP = 8 };
 
 struct CtrFs {
     uint32_t nstages;
@@ -43,7 +44,7 @@ struct CtrFs {
     uint8_t alphaTest;           // 1: `discard` became the alpha test
     uint8_t alphaFunc;           // PICA test function (keep when true)
     int16_t alphaRefNode;        // uniform expression of the reference, -1 = alphaRef
-    uint16_t pad;
+    uint16_t bump;               // FS_BUMP: normal-map unit (bits 0-1), bit 8 = z reconstructed (was padding: 0)
     float alphaRef;
     uint32_t bufColor;
     CtrUnit units[4];            // PICA texture units 0..2 and 3 (procedural)

@@ -10,6 +10,7 @@
 #include "glsl/pica_asm.h"
 #include "glsl/container.h"
 #include <cstring>
+#include <string>
 #include <cstdlib>
 #include <cmath>
 
@@ -348,6 +349,13 @@ static void setupTarget(Target& t, const uint8_t* ctr, Ref& r) {
                 t.vm.in[At[i].reg + c][row] = row < At[i].rows ? r.lo + r.range * hval(name, c * At[i].rows + row, r.salt + 1000) : (row == 3 ? 1.0f : 0.0f);
     }
 }
+// sets a vec4 uniform of the vertex shader (false: not there)
+static bool setUniform4(Target& t, const uint8_t* ctr, const char* name, const float v[4]) {
+    const CtrUniform* U = (const CtrUniform*)(ctr + t.h->unifOff);
+    for (uint32_t i = 0; i < t.h->unifCount; i++)
+        if (!strcmp(ctrStr(t.h, U[i].name), name) && U[i].vsReg >= 0) { memcpy(t.vm.unif[U[i].vsReg], v, 16); return true; }
+    return false;
+}
 // semantic value from the VM outputs
 static bool semValue(Target& t, int type, float o[4]) {
     for (int i = 0; i < t.sv.nouts; i++)
@@ -546,6 +554,148 @@ TEST(glsl_vs_eye_normal_quaternion) {
         CHECK(semValue(*t, 8, view));
         for (int c = 0; c < 4; c++) CHECK(fabsf(q[c] - exp[c]) < 2e-3f);
         for (int c = 0; c < 3; c++) CHECK(fabsf(view[c] + 2 * pos[c]) < 2e-3f);
+        free(t);
+    }
+    free(ctr);
+    free(log);
+}
+
+// Normal maps in GLSL: gl3ds_EyeQuaternion (vertex) goes out as the normal quaternion unchanged;
+// gl3ds_Normal (fragment) from one lookup sets FS_BUMP with that lookup's unit (z from the map or
+// reconstructed); other forms are refused / ignored.
+TEST(glsl_normal_map) {
+    const char* vs =
+        "#extension GL_3DS_fragment_lighting : enable\n"
+        "attribute vec4 p; attribute vec4 q; attribute vec2 uv; varying vec2 v_uv; varying vec2 v_uv2; uniform vec4 mvq;\n"
+        "vec4 qmul(vec4 a, vec4 b) { return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }\n"
+        "void main() { gl3ds_EyeQuaternion = qmul(mvq, q); gl3ds_EyeNormal = vec3(0.0, 0.0, 1.0); gl3ds_EyePosition = p.xyz; v_uv = uv; v_uv2 = uv * 2.0; gl_Position = p; }\n";
+    const char* lit = "#extension GL_3DS_fragment_lighting : enable\nvarying vec2 v_uv; varying vec2 v_uv2; uniform sampler2D albedo; uniform sampler2D bump;\n";
+    struct Case {
+        const char* main;
+        bool ok;
+        int unit;      // -1: no FS_BUMP
+        bool rz;
+    } cases[] = {
+        {"void main() { gl3ds_Normal = texture2D(bump, v_uv2).xyz * 2.0 - 1.0; gl_FragColor = texture2D(albedo, v_uv) * gl3ds_FragmentPrimaryColor; }", true, 0, false},
+        {"void main() { vec3 n = texture2D(bump, v_uv).xyz * 2.0 - 1.0; n.xy *= 0.5; gl3ds_Normal = n; gl_FragColor = gl3ds_FragmentPrimaryColor; }", true, 0, false},
+        {"void main() { vec2 xy = texture2D(bump, v_uv).xy * 2.0 - 1.0; gl3ds_Normal = vec3(xy, 1.0); gl_FragColor = gl3ds_FragmentPrimaryColor; }", true, 0, true},
+        {"void main() { gl3ds_Normal = vec3(0.0, 0.0, 1.0); gl_FragColor = gl3ds_FragmentPrimaryColor; }", true, -1, false},
+        {"void main() { gl3ds_Normal = normalize(texture2D(bump, v_uv).xyz * 2.0 - 1.0); gl_FragColor = gl3ds_FragmentPrimaryColor; }", false, -1, false},
+        {"void main() { gl3ds_Normal = texture2D(bump, v_uv).yxz; gl_FragColor = gl3ds_FragmentPrimaryColor; }", false, -1, false},
+        {"void main() { gl3ds_Normal = vec3(v_uv, 1.0); gl_FragColor = gl3ds_FragmentPrimaryColor; }", false, -1, false},
+    };
+    for (const Case& c : cases) {
+        std::string fs = std::string(lit) + c.main;
+        char* log = nullptr;
+        size_t size = 0;
+        uint8_t* ctr = buildProgram(vs, strlen(vs), fs.c_str(), fs.size(), nullptr, 0, &size, &log);
+        CHECK_EQ(ctr != nullptr, c.ok);
+        if (!ctr) {
+            if (c.ok) std::printf("  refused: %s\n%s", c.main, log);
+            free(log);
+            continue;
+        }
+        const CtrHeader* h = (const CtrHeader*)ctr;
+        bool bump = (h->fs.flags & FS_BUMP) != 0;
+        CHECK_EQ(bump, c.unit >= 0);
+        if (bump) {
+            CHECK_EQ((int)(h->fs.bump & 3), c.unit);
+            CHECK_EQ((h->fs.bump & 0x100) != 0, c.rz);
+            // the bump unit samples the map
+            const CtrUniform* U = (const CtrUniform*)(ctr + h->unifOff);
+            const CtrUnit& u = h->fs.units[c.unit];
+            CHECK(u.kind == UNIT_2D && u.uniform >= 0);
+            if (u.uniform >= 0 && strcmp(ctrStr(h, U[u.uniform].name), "bump")) { std::printf("  unit %d samples %s (%s)\n", c.unit, ctrStr(h, U[u.uniform].name), c.main); CHECK(false); }
+        }
+        checkOutputWrites(ctr, size, "normal map");
+        // the quaternion output = mvq * q
+        Ref r;
+        r.salt = 3; r.range = 1; r.lo = -0.5f;
+        Target* t = (Target*)calloc(1, sizeof(Target));
+        setupTarget(*t, ctr, r);
+        const float qa[4] = {0.1f, 0.2f, 0.3f, 0.927f}, qb[4] = {-0.3f, 0.5f, 0.1f, 0.806f};
+        const CtrAttrib* At = (const CtrAttrib*)(ctr + h->attrOff);
+        for (uint32_t i = 0; i < h->attrCount; i++)
+            if (!strcmp(ctrStr(h, At[i].name), "q")) memcpy(t->vm.in[At[i].reg], qb, 16);
+        bool set = setUniform4(*t, ctr, "mvq", qa);
+        CHECK(set);
+        t->vm.run();
+        float exp[4] = {qa[3] * qb[0] + qb[3] * qa[0] + (qa[1] * qb[2] - qa[2] * qb[1]),
+                        qa[3] * qb[1] + qb[3] * qa[1] + (qa[2] * qb[0] - qa[0] * qb[2]),
+                        qa[3] * qb[2] + qb[3] * qa[2] + (qa[0] * qb[1] - qa[1] * qb[0]),
+                        qa[3] * qb[3] - (qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2])};
+        float q[4] = {0, 0, 0, 0};
+        CHECK(semValue(*t, 1, q));
+        for (int k = 0; k < 4; k++) CHECK(fabsf(q[k] - exp[k]) < 2e-3f);
+        free(t);
+        free(ctr);
+        free(log);
+    }
+    // PiaEngine's vertex shader: meshes without a tangent frame (q = 0) fall back to the rotation of +Z onto
+    // the normal (= the quaternion gl3ds_EyeNormal gives)
+    const char* vsPia =
+        "#extension GL_3DS_fragment_lighting : enable\n"
+        "attribute vec4 p; attribute vec3 n; attribute vec4 q; attribute vec2 uv; varying vec2 v_uv; varying vec2 v_uv2; uniform vec4 mvq;\n"
+        "vec4 qmul(vec4 a, vec4 b) { return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }\n"
+        "void main() { vec3 en = normalize(n); float s = sqrt(max(0.5 + 0.5 * en.z, 0.0001)); vec4 qn = vec4(en.xy * (0.5 / s), s, 0.0);\n"
+        "  gl3ds_EyeQuaternion = dot(q, q) > 0.5 ? qmul(mvq, q) : qn; gl3ds_EyeNormal = en; gl3ds_EyePosition = p.xyz; v_uv = uv; v_uv2 = uv; gl_Position = p; }\n";
+    std::string fs = std::string(lit) + cases[0].main;
+    char* log = nullptr;
+    size_t size = 0;
+    uint8_t* ctr = buildProgram(vsPia, strlen(vsPia), fs.c_str(), fs.size(), nullptr, 0, &size, &log);
+    CHECK(ctr != nullptr);
+    if (!ctr) {
+        std::printf("%s", log);
+        free(log);
+        return;
+    }
+    checkOutputWrites(ctr, size, "normal map (Pia)");
+    const CtrHeader* h = (const CtrHeader*)ctr;
+    const CtrAttrib* At = (const CtrAttrib*)(ctr + h->attrOff);
+    const float qa[4] = {0.1f, 0.2f, 0.3f, 0.927f}, qb[4] = {-0.3f, 0.5f, 0.1f, 0.806f}, nv[4] = {0.6f, -0.48f, 0.64f, 0};
+    for (int withQ = 0; withQ < 2; withQ++) {
+        Ref r;
+        r.salt = 5; r.range = 1; r.lo = -0.5f;
+        Target* t = (Target*)calloc(1, sizeof(Target));
+        setupTarget(*t, ctr, r);
+        const float zero[4] = {0, 0, 0, 0};
+        for (uint32_t i = 0; i < h->attrCount; i++) {
+            if (!strcmp(ctrStr(h, At[i].name), "q")) memcpy(t->vm.in[At[i].reg], withQ ? qb : zero, 16);
+            if (!strcmp(ctrStr(h, At[i].name), "n")) memcpy(t->vm.in[At[i].reg], nv, 16);
+        }
+        CHECK(setUniform4(*t, ctr, "mvq", qa));
+        t->vm.run();
+        float exp[4];
+        if (withQ) {
+            exp[0] = qa[3] * qb[0] + qb[3] * qa[0] + (qa[1] * qb[2] - qa[2] * qb[1]);
+            exp[1] = qa[3] * qb[1] + qb[3] * qa[1] + (qa[2] * qb[0] - qa[0] * qb[2]);
+            exp[2] = qa[3] * qb[2] + qb[3] * qa[2] + (qa[0] * qb[1] - qa[1] * qb[0]);
+            exp[3] = qa[3] * qb[3] - (qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2]);
+        } else {
+            // what the same vertex shader gives with gl3ds_EyeNormal alone (glsl2pica's own normal quaternion)
+            std::string vsN = vsPia;
+            vsN.replace(vsN.find("gl3ds_EyeQuaternion = "), strlen("gl3ds_EyeQuaternion = dot(q, q) > 0.5 ? qmul(mvq, q) : qn; "), "");
+            char* logN = nullptr;
+            size_t sizeN = 0;
+            uint8_t* ctrN = buildProgram(vsN.c_str(), vsN.size(), fs.c_str(), fs.size(), nullptr, 0, &sizeN, &logN);
+            CHECK(ctrN != nullptr);
+            if (!ctrN) { std::printf("%s", logN); free(logN); free(t); continue; }
+            const CtrHeader* hN = (const CtrHeader*)ctrN;
+            const CtrAttrib* AN = (const CtrAttrib*)(ctrN + hN->attrOff);
+            Target* tN = (Target*)calloc(1, sizeof(Target));
+            setupTarget(*tN, ctrN, r);
+            for (uint32_t i = 0; i < hN->attrCount; i++)
+                if (!strcmp(ctrStr(hN, AN[i].name), "n")) memcpy(tN->vm.in[AN[i].reg], nv, 16);
+            tN->vm.run();
+            CHECK(semValue(*tN, 1, exp));
+            free(tN);
+            free(ctrN);
+            free(logN);
+        }
+        float q[4] = {0, 0, 0, 0};
+        CHECK(semValue(*t, 1, q));
+        for (int k = 0; k < 4; k++)
+            if (fabsf(q[k] - exp[k]) >= 2e-3f) { std::printf("  Pia quaternion (q %s) [%d] = %g, expected %g\n", withQ ? "set" : "zero", k, q[k], exp[k]); CHECK(false); }
         free(t);
     }
     free(ctr);

@@ -967,7 +967,7 @@ static uint8_t semGroup(uint8_t sem, uint8_t* slot) {
 
 void defaultRoutes(Arena& A, Shader* vs, Vec<VaryingRoute>& routes) {
     // fragment lighting outputs written by the vertex shader
-    if (vs->builtins[BV_3DS_EYENORMAL])
+    if (vs->builtins[BV_3DS_EYENORMAL] || vs->builtins[BV_3DS_EYEQUATERNION])
         for (int c = 0; c < 4; c++) { VaryingRoute r = {"gl3ds_EyeNormal", (uint8_t)c, (uint8_t)(SEM_NQ + c)}; routes.push(A, r); }
     if (vs->builtins[BV_3DS_EYEPOSITION])
         for (int c = 0; c < 3; c++) { VaryingRoute r = {"gl3ds_EyePosition", (uint8_t)c, (uint8_t)(SEM_VIEW + c)}; routes.push(A, r); }
@@ -1090,10 +1090,14 @@ void compileVertex(Arena& A, Strings& S, Diag& D, Shader* vs, const VaryingRoute
         Val tmp[4];
         if (!strcmp(rt.name, "gl3ds_EyeNormal") || !strcmp(rt.name, "gl3ds_EyePosition")) {
             bool isN = !strcmp(rt.name, "gl3ds_EyeNormal");
-            Symbol* bs = vs->builtins[isN ? BV_3DS_EYENORMAL : BV_3DS_EYEPOSITION];
+            // a full tangent frame (gl3ds_EyeQuaternion) replaces the normal-only quaternion
+            const bool quat = isN && vs->builtins[BV_3DS_EYEQUATERNION];
+            Symbol* bs = quat ? vs->builtins[BV_3DS_EYEQUATERNION] : vs->builtins[isN ? BV_3DS_EYENORMAL : BV_3DS_EYEPOSITION];
             if (!bs) D.error(0, "the fragment shader uses fragment lighting: the vertex shader must write %s", rt.name);
-            Val* v = g->outputOf(rt.name);
-            if (!isN) {
+            Val* v = g->outputOf(quat ? "gl3ds_EyeQuaternion" : rt.name);
+            if (quat) {
+                for (int c = 0; c < 4; c++) tmp[c] = v[c];
+            } else if (!isN) {
                 for (int c = 0; c < 3; c++) tmp[c] = g->negv(v[c]);   // view vector = -position
                 tmp[3] = g->k(0);
             } else {

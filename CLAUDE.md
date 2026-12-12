@@ -280,6 +280,20 @@ blocks in C3D_FrameBegin) while Citra drew normally. Checked with bring-up apps 
   read-backs, reported at swap. A frame's CPU cost = wall time between swaps - waitMs (TwoDS's
   `Application::frameCpuMs`); measuring around the draw calls alone includes the vsync wait.
 
+## GLSL normal maps (2026-12, PiaEngine surface shaders)
+- VS builtin `gl3ds_EyeQuaternion` (vec4) goes straight to the normal-quaternion output (vs.cpp NQ route) instead of
+  the quaternion derived from `gl3ds_EyeNormal`; FS output `gl3ds_Normal` (vec3) is analysed in compileFragment
+  (`normalLeaves`): x / y must be the red / green lanes of ONE 2D lookup (`t * 2 - 1`, scales allowed and dropped:
+  the lighting unit unpacks the texel itself), z the blue lane (else reconstructZ, bit 8 of `CtrFs::bump`). Sets
+  `FS_BUMP` + `CtrFs::bump` (the former padding: unit in bits 0-1) — the container layout is unchanged (no
+  CTR_VERSION bump; old containers read 0 = no bump). A constant (0, 0, 1) is ignored; anything else is an error
+  (per-pixel `normalize` = N_ERR). uploadLighting (lighting.cpp) takes bump mode / unit / reconstructZ from the
+  program when it has FS_BUMP, overriding `glLightingBumpMap3DS`. Test `glsl_normal_map` (also runs PiaEngine's
+  fallback: tangent frame 0 → the same quaternion as gl3ds_EyeNormal alone).
+- build.cpp sampler → uniform-table remap was done in place: a unit already moved to table index j could be
+  moved again by sampler j (two units sampling one texture). Fixed with `unitDone[4]`; it hit programs with
+  several samplers whose table index (other uniforms first) equalled a later sampler's index (few other uniforms).
+
 ## Found while adding ThreeDS instancing (2026-11)
 - GLSL `gl3ds_EyeNormal` / `gl3ds_EyePosition` routing (vs.cpp): both names share the prefix
   "gl3ds_Eye" — the check used `name[6]` ('E' for both), so the normal was routed as a position and
